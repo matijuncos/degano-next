@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import clientPromise, { DB_NAME } from '@/lib/mongodb';
 import { ObjectId } from 'mongodb';
 import { requireAuth } from '@/lib/requireAuth';
+import { withoutObfuscatedPhone } from '@/utils/bandPhones';
 
 export async function GET() {
   const unauth = await requireAuth();
@@ -52,7 +53,9 @@ export async function PUT(req: Request) {
     }
     const client = await clientPromise;
     const db = client.db(DB_NAME);
-    const { _id, ...rest } = body;
+    const { _id, ...body2 } = body;
+    // '****' es solo para mostrar: nunca pisa el teléfono real
+    const rest = withoutObfuscatedPhone(body2);
     await db
       .collection('contacts')
       .updateOne({ _id: new ObjectId(String(_id)) }, { $set: rest });

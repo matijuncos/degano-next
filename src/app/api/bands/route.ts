@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import clientPromise, { DB_NAME } from '@/lib/mongodb';
 import { ObjectId } from 'mongodb';
 import { withAuth, withAdminAuth, AuthContext } from '@/lib/withAuth';
+import { restoreBandPhones } from '@/utils/bandPhones';
 
 export const dynamic = 'force-dynamic';
 
@@ -50,6 +51,11 @@ export const PUT = withAuth(async (context: AuthContext, req: Request) => {
     const db = client.db(DB_NAME);
 
     const { _id, ...rest } = body;
+    // '****' es solo para mostrar: los contactos con teléfono ofuscado toman el real guardado
+    if (Array.isArray(rest.contacts)) {
+      const saved = await db.collection('bands').findOne({ _id: new ObjectId(_id) }, { projection: { contacts: 1 } });
+      rest.contacts = restoreBandPhones([{ _id, contacts: rest.contacts }], saved ? [{ _id, contacts: saved.contacts }] : [])[0].contacts;
+    }
 
     await db
       .collection('bands')

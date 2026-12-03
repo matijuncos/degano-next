@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { restoreBandPhones, validBandIds } from './bandPhones';
+import { restoreBandPhones, validBandIds, withoutObfuscatedPhone } from './bandPhones';
 
 const old = [{ _id: 'b1', contacts: [{ _id: 'c1', name: 'Ana', phone: '351-111' }, { _id: 'c2', name: 'Leo', phone: '351-222' }] }];
 
@@ -26,5 +26,28 @@ describe('validBandIds', () => {
     expect(validBandIds([{}])).toBe(false);
     expect(validBandIds([{ _id: 'xx' }])).toBe(false);
     expect(validBandIds('nope' as any)).toBe(false);
+  });
+});
+
+describe('restoreBandPhones sin id de contacto', () => {
+  it('un contacto sin _id no toma el teléfono de otro contacto sin _id: queda vacío', () => {
+    const saved = [{ _id: 'b1', contacts: [{ name: 'Viejo', phone: '351-000' }] }];
+    const next = [{ _id: 'b1', contacts: [{ name: 'Otro', phone: '****' }] }];
+    expect(restoreBandPhones(next, saved)[0].contacts[0].phone).toBe('');
+  });
+});
+
+describe('validBandIds sin lista', () => {
+  it('sin bands (o null) no es válido: no se borran las bandas por ausencia de la clave', () => {
+    expect(validBandIds(undefined)).toBe(false);
+    expect(validBandIds(null)).toBe(false);
+    expect(validBandIds([])).toBe(true);
+  });
+});
+
+describe('withoutObfuscatedPhone', () => {
+  it("un contacto con teléfono '****' no pisa el guardado: se saca el campo del update", () => {
+    expect(withoutObfuscatedPhone({ name: 'Ana', phone: '****' })).toEqual({ name: 'Ana' });
+    expect(withoutObfuscatedPhone({ name: 'Ana', phone: '351-1' })).toEqual({ name: 'Ana', phone: '351-1' });
   });
 });

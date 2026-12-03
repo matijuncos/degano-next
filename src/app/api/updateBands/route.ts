@@ -17,7 +17,8 @@ export const PUT = withAuth(async (context: AuthContext, req: Request) => {
     if (typeof eventId !== 'string' || !ObjectId.isValid(eventId)) {
       return NextResponse.json({ error: 'Evento no válido' }, { status: 400 });
     }
-    const bands = body.bands ?? [];
+    // Sin la lista no se toca nada (no borrar las bandas por ausencia de la clave)
+    const bands = body.bands;
     if (!validBandIds(bands)) {
       return NextResponse.json({ error: 'Hay una banda sin identificador válido' }, { status: 400 });
     }
