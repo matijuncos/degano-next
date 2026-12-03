@@ -30,7 +30,7 @@ import { draftAgeLabel, hasDraftContent } from '@/utils/eventDraft';
 import { useConfirm } from '@/components/ConfirmModal/useConfirm';
 import EventKindChooser from '@/components/EventKindChooser/EventKindChooser';
 import RentalBadge from '@/components/EventKindChooser/RentalBadge';
-import { fileInFolder } from '@/utils/eventScope';
+import { fileInFolder, withFileList } from '@/utils/eventScope';
 import {
   EventKind,
   canChangeKind,
@@ -513,10 +513,15 @@ const NewEventPage = () => {
                 carpeta y quedan en el formulario (y en el borrador). */}
             <FilesHandlerComponent
               event={event}
-              onEventUpdated={(ev) => {
-                setEvent(ev);
-                onFormDataChange(ev);
-              }}
+              onEventUpdated={(ev) =>
+                // Solo la lista de archivos sobre el formulario MÁS NUEVO: una
+                // subida larga termina después de que editaron otras pestañas
+                setEvent((prev) => {
+                  const next = withFileList(prev, 'files', ev.files || [], ev.folderId);
+                  onFormDataChange(next);
+                  return next;
+                })
+              }
             />
             <div
               style={{
