@@ -93,7 +93,7 @@ export async function uploadFile(
   }
 
   // Grande: en partes
-  let started: { uploadId: string; key: string; url: string; fileType?: string; partUrls: string[] };
+  let started: { uploadId: string; key: string; url: string; fileType?: string; token?: string; partUrls: string[] };
   try {
     started = await withRetry(
       () => api.post('/api/uploadMultipart', { action: 'start', fileName: file.name, fileType, fileSize: total, folder }),
@@ -105,13 +105,13 @@ export async function uploadFile(
 
   // Lo cancelaron mientras arrancaba: no subir nada
   if (signal.aborted) {
-    api.post('/api/uploadMultipart', { action: 'abort', key: started.key, uploadId: started.uploadId }).catch(() => {});
+    api.post('/api/uploadMultipart', { action: 'abort', key: started.key, uploadId: started.uploadId, token: started.token }).catch(() => {});
     throw new UploadFailure('aborted', file.name);
   }
 
   const parts = planParts(total);
   if (started.partUrls?.length !== parts.length || total > MAX_FILE_BYTES) {
-    api.post('/api/uploadMultipart', { action: 'abort', key: started.key, uploadId: started.uploadId }).catch(() => {});
+    api.post('/api/uploadMultipart', { action: 'abort', key: started.key, uploadId: started.uploadId, token: started.token }).catch(() => {});
     throw new UploadFailure('server', file.name, 'la subida no coincide con el archivo');
   }
 
@@ -161,7 +161,7 @@ export async function uploadFile(
     return done(url || started.url, started.fileType || fileType);
   } catch (err) {
     // Cancelar en S3 para no dejar partes cobrando (sin esperar: el motivo importa más)
-    api.post('/api/uploadMultipart', { action: 'abort', key: started.key, uploadId: started.uploadId }).catch(() => {});
+    api.post('/api/uploadMultipart', { action: 'abort', key: started.key, uploadId: started.uploadId, token: started.token }).catch(() => {});
     throw toFailure(err, file.name, signal);
   } finally {
     signal.removeEventListener('abort', stopParts);

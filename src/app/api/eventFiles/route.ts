@@ -13,7 +13,7 @@ import clientPromise, { DB_NAME } from '@/lib/mongodb';
 import { withAuth, AuthContext } from '@/lib/withAuth';
 import { EVENTS_BUCKET, publicS3Url } from '@/lib/s3Client';
 import { hasPermission } from '@/utils/roleUtils';
-import { applyFileOp, planFileAppend } from '@/utils/eventFileAppend';
+import { applyFileOp, clampFileName, planFileAppend } from '@/utils/eventFileAppend';
 import type { FileListField } from '@/utils/eventScope';
 
 const FIELDS: FileListField[] = ['files', 'musicFiles'];
@@ -58,7 +58,7 @@ export const POST = withAuth(async (context: AuthContext, req: Request) => {
         if (Array.isArray(event[field])) await events.updateOne({ _id }, { $pull: { [field]: { url } } as any });
       } else {
         const list: any[] = Array.isArray(event[field]) ? event[field] : [];
-        const renamed = applyFileOp(list, { op: 'rename', url, name: String(body?.name ?? '').slice(0, 200) });
+        const renamed = applyFileOp(list, { op: 'rename', url, name: clampFileName(String(body?.name ?? '')) });
         const target = renamed.find((f) => f.url === url);
         if (target) {
           await events.updateOne({ _id, [`${field}.url`]: url }, { $set: { [`${field}.$.name`]: target.name } });

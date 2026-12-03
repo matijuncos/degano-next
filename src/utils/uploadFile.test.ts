@@ -31,6 +31,7 @@ function fakeApi(overrides: Record<string, (body: any) => any> = {}) {
           url: 'https://s3/evt-1/x-big.wav',
           partSize: 10 * MB,
           fileType: 'audio/wav',
+          token: 'tok-1',
           partUrls: Array.from({ length: n }, (_, i) => `https://s3/part/${i + 1}`)
         };
       }
@@ -101,7 +102,12 @@ describe('uploadFile', () => {
     await expect(uploadFile(fakeFile('big.wav', 30 * MB), 'evt-1', deps(api, put))).rejects.toMatchObject({
       reason: 'expired'
     });
-    expect(calls.find((c) => c.body.action === 'abort')?.body).toEqual({ action: 'abort', key: 'evt-1/x-big.wav', uploadId: 'up-1' });
+    expect(calls.find((c) => c.body.action === 'abort')?.body).toEqual({
+      action: 'abort',
+      key: 'evt-1/x-big.wav',
+      uploadId: 'up-1',
+      token: 'tok-1'
+    });
   });
 
   it('corte de red persistente → motivo network', async () => {

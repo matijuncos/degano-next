@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { eventForPage, filesUpdateBody, fileInFolder, ownFiles, listUpdateBody, renameFile, withFileList, withoutFileFields } from './eventScope';
+import { eventForPage, fileInFolder, ownFiles, renameFile, withFileList, withoutFileFields } from './eventScope';
 
 describe('eventForPage', () => {
   const ev = { _id: 'abc', type: 'Boda', files: [{ url: 'x' }] };
@@ -9,17 +9,6 @@ describe('eventForPage', () => {
     expect(eventForPage(null, 'abc')).toBeNull();
     expect(eventForPage({ type: 'sin id' } as any, 'abc')).toBeNull();
     expect(eventForPage(ev, undefined)).toBeNull();
-  });
-});
-
-describe('filesUpdateBody', () => {
-  it('manda solo id + archivos (+ carpeta), nunca el resto del evento', () => {
-    const body = filesUpdateBody('abc', [{ url: 'u' }], 'evt-1');
-    expect(body).toEqual({ _id: 'abc', files: [{ url: 'u' }], folderId: 'evt-1' });
-    expect(Object.keys(filesUpdateBody('abc', []))).toEqual(['_id', 'files']);
-  });
-  it('sin evento no se guarda nada', () => {
-    expect(() => filesUpdateBody(undefined, [])).toThrow();
   });
 });
 
@@ -38,16 +27,6 @@ describe('archivos de un evento nuevo', () => {
     ];
     expect(ownFiles(files, 'evt-AAA').map((f: any) => f.name)).toEqual(['a.mp3']);
     expect(ownFiles(undefined, 'evt-AAA')).toEqual([]);
-  });
-});
-
-describe('listUpdateBody: guardar SOLO la lista que cambia (archivos del evento o de música)', () => {
-  it('archivos del evento (como antes) y archivos de música', () => {
-    expect(listUpdateBody('e1', 'files', [{ url: 'a' }], 'evt-1')).toEqual({ _id: 'e1', files: [{ url: 'a' }], folderId: 'evt-1' });
-    expect(listUpdateBody('e1', 'musicFiles', [{ url: 'm' }])).toEqual({ _id: 'e1', musicFiles: [{ url: 'm' }] });
-  });
-  it('sin evento: error (nunca se guarda en el aire)', () => {
-    expect(() => listUpdateBody('', 'musicFiles', [])).toThrow();
   });
 });
 

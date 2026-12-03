@@ -108,3 +108,28 @@ export function applyFileOp<T extends { url: string; name: string }>(list: T[], 
   if (op.op === 'remove') return list.filter((f) => f.url !== op.url);
   return renameFile(list, op.url, op.name);
 }
+
+/** Nombre visible de un archivo: hasta 200 caracteres (igual en el navegador y en el servidor). */
+export const MAX_FILE_NAME = 200;
+export const clampFileName = (name: string) => String(name ?? '').slice(0, MAX_FILE_NAME);
+
+/** Nuevo evento ya creado: aplica el cambio de archivo solo si el formulario es ESE evento (si no, null). */
+export function applyOpToForm<T extends Record<string, any>>(form: T, eventId: string, field: FileListField, op: FileOp): T | null {
+  if (!form?._id || String(form._id) !== eventId) return null;
+  return { ...form, [field]: applyFileOp(Array.isArray(form[field]) ? form[field] : [], op) };
+}
+
+/**
+ * Respuesta de un guardado de OTRO campo (updateEvent): las listas de archivos
+ * las maneja /api/eventFiles, así que se conservan las que ya se muestran (la
+ * respuesta puede ser anterior a una subida que terminó).
+ */
+export function keepFileLists<T extends Record<string, any>>(saved: T, prev: Record<string, any> | null | undefined): T {
+  if (!prev || !saved || String(prev._id) !== String(saved._id)) return saved;
+  return { ...saved, files: prev.files, musicFiles: prev.musicFiles };
+}
+
+/** Sin borrador: se adopta la carpeta con archivos terminados solo si hay exactamente una (si no, no se adivina). */
+export function pickAbandonedFolder(folders: string[]): string | null {
+  return folders.length === 1 ? folders[0] : null;
+}

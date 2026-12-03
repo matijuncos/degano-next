@@ -1,5 +1,14 @@
 import { describe, it, expect } from 'vitest';
-import { planFileAppend, overlayFileLists, mergeFinishedFiles, applyFileOp } from './eventFileAppend';
+import {
+  planFileAppend,
+  overlayFileLists,
+  mergeFinishedFiles,
+  applyFileOp,
+  applyOpToForm,
+  keepFileLists,
+  clampFileName,
+  pickAbandonedFolder
+} from './eventFileAppend';
 
 const file = (url: string) => ({ url, name: 'set.wav', mimeType: 'audio/wav', uploadedAt: '2026-12-03T10:00:00.000Z' });
 const BUCKET = 'https://degano-events-files.s3.us-east-2.amazonaws.com';
@@ -98,5 +107,36 @@ describe('applyFileOp: agregar', () => {
     const x = applyFileOp(applyFileOp(list, { op: 'append', file: file('c') }), { op: 'remove', url: 'b' });
     const y = applyFileOp(applyFileOp(list, { op: 'remove', url: 'b' }), { op: 'append', file: file('c') });
     expect(x.map((f) => f.url)).toEqual(y.map((f) => f.url));
+  });
+});
+
+describe('applyOpToForm', () => {
+  it('solo si el formulario es ESE evento ya creado', () => {
+    const form = { _id: 'e1', files: [file('a')] };
+    expect(applyOpToForm(form, 'e1', 'files', { op: 'append', file: file('b') })?.files.map((f: any) => f.url)).toEqual(['a', 'b']);
+    expect(applyOpToForm(form, 'otro', 'files', { op: 'append', file: file('b') })).toBeNull();
+    expect(applyOpToForm({ files: [] }, 'e1', 'files', { op: 'append', file: file('b') })).toBeNull();
+  });
+});
+
+describe('keepFileLists', () => {
+  it('un guardado de otro campo no reemplaza las listas de archivos que se muestran', () => {
+    const prev = { _id: 'e1', type: 'Boda', files: [file('a'), file('nuevo')], musicFiles: [] };
+    const saved = { _id: 'e1', type: 'Fiesta', files: [file('a')], musicFiles: [] };
+    expect(keepFileLists(saved, prev)).toEqual({ ...saved, files: prev.files, musicFiles: prev.musicFiles });
+    expect(keepFileLists(saved, { _id: 'otro', files: [] })).toBe(saved);
+    expect(keepFileLists(saved, null)).toBe(saved);
+  });
+});
+
+describe('clampFileName / pickAbandonedFolder', () => {
+  it('nombre hasta 200', () => {
+    expect(clampFileName('a'.repeat(250))).toHaveLength(200);
+    expect(clampFileName('corto')).toBe('corto');
+  });
+  it('adopta una carpeta solo si hay exactamente una', () => {
+    expect(pickAbandonedFolder(['evt-1'])).toBe('evt-1');
+    expect(pickAbandonedFolder([])).toBeNull();
+    expect(pickAbandonedFolder(['evt-1', 'evt-2'])).toBeNull();
   });
 });

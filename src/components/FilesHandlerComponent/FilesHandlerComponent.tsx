@@ -21,7 +21,7 @@ import { useRef, useState, useSyncExternalStore } from 'react';
 import { nanoid } from 'nanoid';
 import { useDeganoCtx } from '@/context/DeganoContext';
 import { fileInFolder, renameFile, FileListField } from '@/utils/eventScope';
-import { applyFileOp, type FileOp } from '@/utils/eventFileAppend';
+import { applyFileOp, clampFileName, type FileOp } from '@/utils/eventFileAppend';
 import { MAX_FILE_BYTES, uploadErrorMessage, validateUpload, type UploadErrorReason } from '@/utils/uploadRules';
 import { processSequentially } from '@/utils/uploadQueue';
 import { jsonApi, uploadFile, UploadFailure, xhrPut } from '@/utils/uploadFile';
@@ -354,7 +354,8 @@ export default function FilesHandlerComponent({
 
   // Renombrar: solo cambia el nombre visible (el archivo en S3 no se toca)
   const saveRename = async (fileUrl: string) => {
-    const updated = renameFile(files, fileUrl, editName);
+    const newName = clampFileName(editName);
+    const updated = renameFile(files, fileUrl, newName);
     setEditingUrl(null);
     if (updated === files || !selectedEvent) return;
     if (!selectedEvent._id) {
@@ -365,7 +366,7 @@ export default function FilesHandlerComponent({
     notify({ loading: true });
     setRenaming(true);
     try {
-      await eventFilesRequest(String(selectedEvent._id), field, { op: 'rename', url: fileUrl, name: editName }, applyOp);
+      await eventFilesRequest(String(selectedEvent._id), field, { op: 'rename', url: fileUrl, name: newName }, applyOp);
       notify({ message: 'Nombre actualizado' });
     } catch (error: any) {
       notify({ type: 'defaultError', message: error?.message });

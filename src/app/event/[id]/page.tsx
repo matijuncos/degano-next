@@ -49,6 +49,7 @@ import React, { useEffect, useState, useMemo } from 'react';
 import { useUser } from '@auth0/nextjs-auth0/client';
 import FilesHandlerComponent from '@/components/FilesHandlerComponent/FilesHandlerComponent';
 import { eventForPage } from '@/utils/eventScope';
+import { keepFileLists } from '@/utils/eventFileAppend';
 import { isRental } from '@/utils/eventKind';
 import RentalBadge from '@/components/EventKindChooser/RentalBadge';
 import ArrivalLeadWarning from '@/components/ArrivalLeadWarning/ArrivalLeadWarning';
@@ -234,7 +235,9 @@ const MainInformation = ({
         throw new Error(result.error || 'Error al actualizar');
       }
       const eventToUse = result.event || { ...selectedEvent, ...updates };
-      setSelectedEvent(eventToUse);
+      // Las listas de archivos las maneja /api/eventFiles: se conservan las que se
+      // muestran (esta respuesta puede ser anterior a una subida que terminó)
+      setSelectedEvent((prev: any) => keepFileLists(eventToUse, prev));
       updateEventInList(eventToUse);
       notify();
     } catch (error) {
@@ -337,7 +340,7 @@ const MainInformation = ({
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Error al actualizar');
       const eventToUse = data.event || { ...selectedEvent, extraClients: updatedExtraClients };
-      setSelectedEvent(eventToUse);
+      setSelectedEvent((prev: any) => keepFileLists(eventToUse, prev));
       updateEventInList(eventToUse);
       setAddingExtraClient(false);
       setExtraClientData({
@@ -2011,7 +2014,9 @@ const TimingInformation = ({
         throw new Error(result.error || 'Error al actualizar');
       }
       const eventToUse = result.event || { ...selectedEvent, ...updates };
-      setSelectedEvent(eventToUse);
+      // Las listas de archivos las maneja /api/eventFiles: se conservan las que se
+      // muestran (esta respuesta puede ser anterior a una subida que terminó)
+      setSelectedEvent((prev: any) => keepFileLists(eventToUse, prev));
       updateEventInList(eventToUse);
       notify();
     } catch (error) {

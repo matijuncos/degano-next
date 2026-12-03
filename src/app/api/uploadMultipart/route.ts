@@ -25,7 +25,7 @@ import { isEventUploadKey, maxBytesForKey, PART_SIZE, PART_URL_EXPIRES_S, planSt
 
 const bad = (error: string) => NextResponse.json({ error }, { status: 400 });
 
-async function abortUpload(key: string, uploadId: string) {
+async function abortUpload(key: string, uploadId: string, token?: string) {
   try {
     await s3.send(new AbortMultipartUploadCommand({ Bucket: EVENTS_BUCKET, Key: key, UploadId: uploadId }));
   } catch (err: any) {
@@ -34,8 +34,10 @@ async function abortUpload(key: string, uploadId: string) {
     // la dio por fallida), el archivo quedó en S3 sin ningún evento: se borra
     // (el bucket tiene versionado, se puede recuperar)
     const head = await s3.send(new HeadObjectCommand({ Bucket: EVENTS_BUCKET, Key: key })).catch(() => null);
-    // Solo un archivo recién cerrado (la subida que se está cancelando), nunca uno viejo
-    if (!head || !head.LastModified || Date.now() - head.LastModified.getTime() > 60 * 60 * 1000) return;
+    // Solo lo borra quien inició ESA subida (contraseña de un solo uso guardada
+    // en el archivo al empezar) y solo si es de las últimas 24 h
+    if (!head || !token || head.Metadata?.['upload-token'] !== token) return;
+    if (!head.LastModified || Date.now() - head.LastModified.getTime() > 24 * 60 * 60 * 1000) return;
     // Nunca borrar un archivo que algún evento usa
     const url = publicS3Url(EVENTS_BUCKET, key);
     const db = (await clientPromise).db(DB_NAME);
@@ -61,9 +63,15 @@ export async function POST(req: NextRequest) {
     const plan = planStart(body);
     if (!plan.ok) return bad(plan.error);
     const key = `${plan.folder}/${nanoid()}-${plan.fileName}`;
+    const token = nanoid(32);
     try {
       const created = await s3.send(
-        new CreateMultipartUploadCommand({ Bucket: EVENTS_BUCKET, Key: key, ContentType: plan.fileType })
+        new CreateMultipartUploadCommand({
+          Bucket: EVENTS_BUCKET,
+          Key: key,
+          ContentType: plan.fileType,
+          Metadata: { 'upload-token': token }
+        })
       );
       const uploadId = created.UploadId!;
       const partUrls = await Promise.all(
@@ -81,6 +89,7 @@ export async function POST(req: NextRequest) {
         url: publicS3Url(EVENTS_BUCKET, key),
         partSize: PART_SIZE,
         fileType: plan.fileType,
+        token,
         partUrls
       });
     } catch (err) {
@@ -96,7 +105,7 @@ export async function POST(req: NextRequest) {
 
     if (action === 'abort') {
       try {
-        await abortUpload(key, uploadId);
+        await abortUpload(key, uploadId, typeof body?.token === 'string' ? body.token : undefined);
         return NextResponse.json({ ok: true });
       } catch (err) {
         console.error('uploadMultipart abort:', err);

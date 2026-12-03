@@ -31,7 +31,7 @@ import { useConfirm } from '@/components/ConfirmModal/useConfirm';
 import EventKindChooser from '@/components/EventKindChooser/EventKindChooser';
 import RentalBadge from '@/components/EventKindChooser/RentalBadge';
 import { fileInFolder, withFileList, type FileListField } from '@/utils/eventScope';
-import { applyFileOp, mergeFinishedFiles, overlayFileLists, type FileOp } from '@/utils/eventFileAppend';
+import { applyOpToForm, mergeFinishedFiles, overlayFileLists, pickAbandonedFolder, type FileOp } from '@/utils/eventFileAppend';
 import { uploadStore } from '@/utils/uploadStore';
 import {
   EventKind,
@@ -141,9 +141,8 @@ const NewEventPage = () => {
   // archivo guardado en el servidor se aplica acá, solo si es este evento
   const onFileOp = useCallback(
     (eventId: string, field: FileListField, op: FileOp) => {
-      const cur = currentFormDataRef.current as any;
-      if (!cur?._id || String(cur._id) !== eventId) return;
-      onFileListChange(field, applyFileOp(cur[field] || [], op));
+      const next = applyOpToForm(currentFormDataRef.current as any, eventId, field, op);
+      if (next) onFileListChange(field, next[field] || []);
     },
     [onFileListChange]
   );
@@ -202,7 +201,7 @@ const NewEventPage = () => {
       // Sin borrador, pero con archivos que terminaron de subirse después de
       // salir de esta página (memoria de esta pestaña del navegador): se toma esa
       // carpeta para no dejarlos sin evento
-      const abandoned = uploadStore.foldersWithFinished()[0];
+      const abandoned = pickAbandonedFolder(uploadStore.foldersWithFinished());
       if (abandoned) {
         const adopted: EventModel = { ...currentFormDataRef.current, folderId: abandoned };
         currentFormDataRef.current = adopted;
@@ -390,7 +389,8 @@ const NewEventPage = () => {
     // (si algo llegó a S3 sin entrar al formulario, se borra: es de su carpeta)
     if (next === 'alquiler' && data.folderId) {
       uploadStore.rowsFor(data.folderId).forEach((row) => {
-        if (row.saved && fileInFolder(row.saved.url, data.folderId)) {
+        const inForm = [...(data.files || []), ...(data.musicFiles || [])].some((f: any) => f?.url === row.saved?.url);
+        if (row.saved && !inForm && fileInFolder(row.saved.url, data.folderId)) {
           fetch('/api/deleteFromS3', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -491,6 +491,10 @@ const NewEventPage = () => {
       setRestoredAt(null);
       addEventToList(data.event);
       if (folderId) uploadStore.clearFor(folderId);
+      // Desde acá el formulario ES el evento creado: los cambios de archivos
+      // (pestaña Archivos / Música) se aplican sobre él (onFileOp)
+      currentFormDataRef.current = data.event;
+      fileListsRef.current = { files: data.event.files || [], musicFiles: data.event.musicFiles || [] };
       setEvent(data.event);
 
       // Alquiler: no tiene Archivos → a la página del alquiler.

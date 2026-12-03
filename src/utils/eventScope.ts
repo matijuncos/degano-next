@@ -9,22 +9,8 @@ export function eventForPage<T extends { _id?: any }>(selected: T | null | undef
   return String(selected._id) === String(pageId) ? selected : null;
 }
 
-/**
- * Cuerpo para guardar los archivos de un evento: SOLO el id y lo que cambia.
- * Nunca el evento entero (una copia vieja en memoria pisaba el resto).
- */
-export function filesUpdateBody(eventId: unknown, files: unknown[], folderId?: string) {
-  return listUpdateBody(eventId, 'files', files, folderId);
-}
-
 /** Listas de archivos de un evento: Archivos (`files`) y los de Música (`musicFiles`). */
 export type FileListField = 'files' | 'musicFiles';
-
-/** Cuerpo de updateEvent con SOLO esa lista (y el folderId si se generó). */
-export function listUpdateBody(eventId: unknown, field: FileListField, list: unknown[], folderId?: string) {
-  if (!eventId) throw new Error('Falta el evento');
-  return { _id: String(eventId), [field]: list, ...(folderId ? { folderId } : {}) };
-}
 
 /**
  * updateEvent no toma `files`, `musicFiles` ni `folderId` del cuerpo: los
