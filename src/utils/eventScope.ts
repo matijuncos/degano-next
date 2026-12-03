@@ -26,6 +26,15 @@ export function listUpdateBody(eventId: unknown, field: FileListField, list: unk
   return { _id: String(eventId), [field]: list, ...(folderId ? { folderId } : {}) };
 }
 
+/**
+ * Copia de `prev` con SOLO esa lista de archivos (y la carpeta) actualizada. Para
+ * subidas largas: al terminar se agrega la lista al formulario MÁS NUEVO, sin
+ * pisar lo que se editó mientras subía.
+ */
+export function withFileList<T extends object>(prev: T, field: FileListField, list: unknown[], folderId?: string): T {
+  return { ...prev, [field]: list, ...(folderId ? { folderId } : {}) };
+}
+
 /** Cambia solo el nombre visible de un archivo. Nombre vacío / igual / inexistente → la MISMA lista. */
 export function renameFile<T extends { url: string; name: string }>(list: T[], url: string, newName: string): T[] {
   let name = newName.trim();

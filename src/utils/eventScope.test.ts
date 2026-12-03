@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { eventForPage, filesUpdateBody, fileInFolder, ownFiles, listUpdateBody, renameFile } from './eventScope';
+import { eventForPage, filesUpdateBody, fileInFolder, ownFiles, listUpdateBody, renameFile, withFileList } from './eventScope';
 
 describe('eventForPage', () => {
   const ev = { _id: 'abc', type: 'Boda', files: [{ url: 'x' }] };
@@ -64,5 +64,15 @@ describe('renameFile: cambiar solo el nombre visible', () => {
     expect(renameFile(list, 'u1', '   ')).toBe(list);
     expect(renameFile(list, 'u1', 'viejo.mp3')).toBe(list);
     expect(renameFile(list, 'no-existe', 'x')).toBe(list);
+  });
+});
+
+describe('withFileList', () => {
+  it('agrega solo esa lista (y la carpeta) sin tocar el resto ni mutar', () => {
+    const prev = { a: 1, files: [] as unknown[] };
+    const next = withFileList(prev, 'files', [{ url: 'u' }], 'evt-1');
+    expect(next).toEqual({ a: 1, files: [{ url: 'u' }], folderId: 'evt-1' });
+    expect(prev.files).toEqual([]);
+    expect(withFileList({ a: 1 }, 'musicFiles', [])).toEqual({ a: 1, musicFiles: [] });
   });
 });

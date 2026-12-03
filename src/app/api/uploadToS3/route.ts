@@ -5,6 +5,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { nanoid } from 'nanoid';
 import { requireAuth } from '@/lib/requireAuth';
 import { rateLimit } from '@/lib/rateLimit';
+import { isAllowedFileType, SINGLE_URL_EXPIRES_S } from '@/utils/uploadRules';
 
 const s3 = new S3Client({
   region: process.env.AWS_REGION!,
@@ -19,26 +20,6 @@ const bucketMap: Record<string, string> = {
   bands: process.env.AWS_S3_BANDS_BUCKET_NAME!,
   budgets: process.env.AWS_S3_BUDGETS_BUCKET_NAME!,
   events: process.env.AWS_S3_EVENTS_BUCKET_NAME || 'degano-events-files',
-};
-
-// Tipos de archivo permitidos: imágenes (no SVG), audio, video, PDF, docs y texto.
-// Bloquea SVG (XSS), HTML/JS y ejecutables.
-const ALLOWED_PREFIXES = ['image/', 'audio/', 'video/'];
-const ALLOWED_EXACT = new Set([
-  'application/pdf',
-  'application/msword',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'application/vnd.ms-excel',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  'text/plain',
-  'text/csv'
-]);
-const BLOCKED_EXACT = new Set(['image/svg+xml']);
-
-const isAllowedFileType = (fileType: string): boolean => {
-  if (BLOCKED_EXACT.has(fileType)) return false;
-  if (ALLOWED_EXACT.has(fileType)) return true;
-  return ALLOWED_PREFIXES.some((p) => fileType.startsWith(p));
 };
 
 export async function POST(req: NextRequest) {
@@ -72,7 +53,7 @@ export async function POST(req: NextRequest) {
     ContentType: fileType
   });
 
-  const signedUrl = await getSignedUrl(s3, command, { expiresIn: 60 });
+  const signedUrl = await getSignedUrl(s3, command, { expiresIn: SINGLE_URL_EXPIRES_S });
 
   const publicUrl = `https://${bucketName}.s3.${process.env.AWS_REGION}.amazonaws.com/${key}`;
 
