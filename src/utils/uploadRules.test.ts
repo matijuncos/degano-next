@@ -8,7 +8,11 @@ import {
   isEventUploadKey,
   uploadErrorMessage,
   isAllowedFileType,
-  planStart
+  planStart,
+  safeFileName,
+  maxBytesForKey,
+  MAX_FILE_BYTES,
+  MAX_VIDEO_BYTES
 } from './uploadRules';
 
 const MB = 1024 ** 2;
@@ -129,5 +133,28 @@ describe('planStart', () => {
     if (!big.ok) expect(big.error).toContain('1 GB');
     expect(planStart({ ...ok, fileName: '' }).ok).toBe(false);
     expect(planStart(null).ok).toBe(false);
+  });
+});
+
+describe('safeFileName', () => {
+  it('saca barras y caracteres de control, conserva el resto', () => {
+    expect(safeFileName('set final.wav')).toBe('set final.wav');
+    expect(safeFileName('a/b\\c.wav')).toBe('a-b-c.wav');
+    expect(safeFileName('x\u0000\u001fy.mp3')).toBe('xy.mp3');
+    expect(safeFileName('   ')).toBe('archivo');
+    expect(safeFileName('a'.repeat(300) + '.wav').length).toBeLessThanOrEqual(200);
+    expect(safeFileName('a'.repeat(300) + '.wav').endsWith('.wav')).toBe(true);
+  });
+  it('planStart usa el nombre limpio', () => {
+    const r = planStart({ fileName: 'a/b.wav', fileType: '', fileSize: 20 * MB, folder: 'evt-a' });
+    expect(r.ok && r.fileName).toBe('a-b.wav');
+  });
+});
+
+describe('maxBytesForKey', () => {
+  it('video por extensión: 100 MB; el resto: 1 GB', () => {
+    expect(maxBytesForKey('evt-a/x-clip.MP4')).toBe(MAX_VIDEO_BYTES);
+    expect(maxBytesForKey('evt-a/x-set.wav')).toBe(MAX_FILE_BYTES);
+    expect(maxBytesForKey('evt-a/x-sinext')).toBe(MAX_FILE_BYTES);
   });
 });

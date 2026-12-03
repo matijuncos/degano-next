@@ -191,3 +191,67 @@ describe('xhrPut', () => {
     expect(result).toBe('AbortError');
   });
 });
+
+describe('uploadFile: fallas', () => {
+  it('si una parte falla del todo, corta las demás enseguida', async () => {
+    const { api } = fakeApi();
+    let siblingAborted = false;
+    const put: PutFn = (url, _body, _type, _onProgress, signal) =>
+      url.endsWith('/1')
+        ? new Promise((_r, reject) =>
+            signal.addEventListener('abort', () => {
+              siblingAborted = true;
+              const e = new Error('abort');
+              e.name = 'AbortError';
+              reject(e);
+            })
+          )
+        : Promise.reject(new UploadHttpError(403));
+    const err = await uploadFile(fakeFile('big.wav', 20 * MB), 'evt-1', deps(api, put)).catch((e) => e);
+    expect(siblingAborted).toBe(true);
+    expect(err.reason).toBe('expired'); // el motivo real, no "cancelado"
+  });
+
+  it('el pedido de permiso se reintenta si el servidor dice "demasiadas" (429)', async () => {
+    let n = 0;
+    const { api } = fakeApi({
+      single: () => {
+        n++;
+        if (n === 1) throw new UploadHttpError(429, 'Demasiadas solicitudes');
+        return { signedUrl: 'https://s3/put', url: 'https://s3/evt-1/x-a.wav' };
+      }
+    });
+    const res = await uploadFile(fakeFile('a.wav', 1024), 'evt-1', deps(api, okPut));
+    expect(res.url).toBe('https://s3/evt-1/x-a.wav');
+    expect(n).toBe(2);
+  });
+});
+
+describe('xhrPut: conexión trabada', () => {
+  it('sin avance durante 60 s corta con error de red (se reintenta)', async () => {
+    vi.useFakeTimers();
+    let aborted = false;
+    class FakeXHR {
+      upload: any = {};
+      onabort: any;
+      onloadend: any;
+      open() {}
+      setRequestHeader() {}
+      send() {}
+      abort() {
+        aborted = true;
+        this.onabort?.();
+        this.onloadend?.();
+      }
+    }
+    vi.stubGlobal('XMLHttpRequest', FakeXHR);
+    const p = xhrPut('https://s3/x', {} as Blob, null, () => {}, new AbortController().signal).catch((e) => e);
+    await vi.advanceTimersByTimeAsync(60_001);
+    const err = await p;
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    expect(aborted).toBe(true);
+    expect(err).toBeInstanceOf(UploadHttpError);
+    expect(err.status).toBe(0);
+  });
+});

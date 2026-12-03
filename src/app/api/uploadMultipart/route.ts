@@ -16,10 +16,10 @@ import {
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { nanoid } from 'nanoid';
-import { requireAuth } from '@/lib/requireAuth';
+import { requirePermission } from '@/lib/requireAuth';
 import { rateLimit } from '@/lib/rateLimit';
 import { s3, EVENTS_BUCKET, publicS3Url } from '@/lib/s3Client';
-import { isEventUploadKey, MAX_FILE_BYTES, PART_SIZE, PART_URL_EXPIRES_S, planStart } from '@/utils/uploadRules';
+import { isEventUploadKey, maxBytesForKey, PART_SIZE, PART_URL_EXPIRES_S, planStart } from '@/utils/uploadRules';
 
 const bad = (error: string) => NextResponse.json({ error }, { status: 400 });
 
@@ -36,7 +36,8 @@ export async function POST(req: NextRequest) {
   const limited = rateLimit(req, { key: 'uploadMultipart', limit: 60, windowMs: 60_000 });
   if (limited) return limited;
 
-  const unauth = await requireAuth();
+  // Mismo permiso que subir archivos en pantalla (hoy solo admin)
+  const unauth = await requirePermission('canUploadFiles');
   if (unauth) return unauth;
 
   const body = await req.json().catch(() => null);
@@ -108,9 +109,10 @@ export async function POST(req: NextRequest) {
         .sort((a, b) => a.PartNumber! - b.PartNumber!);
       if (!parts.length) return bad('La subida no tiene partes');
       const total = parts.reduce((sum, p) => sum + (p.Size || 0), 0);
-      if (total > MAX_FILE_BYTES) {
+      // Límite real según la key (video 100 MB, el resto 1 GB), aunque el inicio dijera otra cosa
+      if (total > maxBytesForKey(key)) {
         await abortUpload(key, uploadId);
-        return bad('El archivo pesa más de 1 GB, el máximo permitido.');
+        return bad('El archivo supera el máximo permitido.');
       }
       await s3.send(
         new CompleteMultipartUploadCommand({

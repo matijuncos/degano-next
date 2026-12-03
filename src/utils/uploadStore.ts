@@ -9,6 +9,23 @@ export interface PendingUpload {
   status: 'pending' | 'uploading' | 'retrying' | 'done' | 'error';
   loaded: number;
   message?: string;
+  /** Cuántas veces se reintentó algo de este archivo (red, partes) */
+  retries?: number;
+  /** Ya está en S3: si falló el guardado en el evento, reintentar solo guarda */
+  saved?: { url: string; name: string; mimeType: string; uploadedAt: string };
+}
+
+export const needsUpload = (p: PendingUpload) => !p.saved;
+
+const MB = 1024 ** 2;
+export const formatMB = (bytes: number) => `${(bytes / MB).toFixed(bytes < 10 * MB ? 1 : 0)} MB`;
+
+/** Texto de estado de un archivo en la lista de subida. */
+export function statusText(p: PendingUpload): string {
+  if (p.status === 'error' && p.saved) return 'Subido, falta guardarlo en el evento';
+  if (p.status === 'pending' || p.status === 'error') return formatMB(p.file.size);
+  const base = `${formatMB(p.loaded)} de ${formatMB(p.file.size)}`;
+  return p.retries ? `${base} · reintentando (${p.retries})` : base;
 }
 
 const EMPTY: PendingUpload[] = [];

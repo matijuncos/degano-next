@@ -24,7 +24,7 @@ import { listUpdateBody, fileInFolder, renameFile, withFileList, FileListField }
 import { MAX_FILE_BYTES, uploadErrorMessage, validateUpload, type UploadErrorReason } from '@/utils/uploadRules';
 import { processSequentially } from '@/utils/uploadQueue';
 import { jsonApi, uploadFile, UploadFailure, xhrPut } from '@/utils/uploadFile';
-import { ensureUnloadGuard, uploadStore, type PendingUpload } from '@/utils/uploadStore';
+import { ensureUnloadGuard, needsUpload, statusText, uploadStore, type PendingUpload } from '@/utils/uploadStore';
 import { openS3File } from '@/utils/s3Utils';
 import useNotification from '@/hooks/useNotification';
 import { usePermissions } from '@/hooks/usePermissions';
@@ -36,8 +36,6 @@ interface EventFile {
   uploadedAt: string;
 }
 
-const MB = 1024 ** 2;
-const formatMB = (bytes: number) => `${(bytes / MB).toFixed(bytes < 10 * MB ? 1 : 0)} MB`;
 
 // Tandas de subida en curso por lista (evento|campo). Fuera de React: la subida
 // sigue aunque se cambie de pestaña, y al volver no se puede largar otra encima.
@@ -208,9 +206,10 @@ export default function FilesHandlerComponent({
       if (!uploadStore.has(key, p.id)) throw new UploadFailure('aborted', p.file.name);
       const ctrl = new AbortController();
       controllers.set(p.id, ctrl);
-      uploadStore.update(key, p.id, { status: 'uploading', loaded: 0, message: undefined });
+      uploadStore.update(key, p.id, { status: 'uploading', loaded: p.saved ? p.file.size : 0, message: undefined, retries: 0 });
       try {
-        const saved = await uploadFile(p.file, folder, {
+        // Ya estaba en S3 (solo había fallado el guardado): no se vuelve a subir
+        const saved = !needsUpload(p) ? p.saved! : await uploadFile(p.file, folder, {
           api: jsonApi,
           put: xhrPut,
           signal: ctrl.signal,
@@ -219,10 +218,14 @@ export default function FilesHandlerComponent({
             const now = Date.now();
             if (loaded < total && now - (lastProgress.get(p.id) || 0) < 200) return;
             lastProgress.set(p.id, now);
-            uploadStore.update(key, p.id, { loaded, status: 'uploading' });
+            uploadStore.update(key, p.id, { loaded });
           },
-          onRetry: () => uploadStore.update(key, p.id, { status: 'retrying' })
+          onRetry: () => {
+            const current = uploadStore.get(key).find((x) => x.id === p.id);
+            uploadStore.update(key, p.id, { retries: (current?.retries || 0) + 1 });
+          }
         });
+        uploadStore.update(key, p.id, { saved });
         await persist(saved, p.file.name);
         uploadStore.update(key, p.id, { status: 'done', loaded: p.file.size });
       } catch (error) {
@@ -473,11 +476,7 @@ export default function FilesHandlerComponent({
                             {p.file.name}
                           </Text>
                           <Text size='xs' c='dimmed' style={{ whiteSpace: 'nowrap' }}>
-                            {p.status === 'retrying'
-                              ? 'Reintentando…'
-                              : p.status === 'pending' || p.status === 'error'
-                                ? formatMB(p.file.size)
-                                : `${formatMB(p.loaded)} de ${formatMB(p.file.size)}`}
+                            {statusText(p)}
                           </Text>
                           <Tooltip label={busy ? 'Cancelar' : 'Quitar'}>
                             <IconTrash
@@ -492,7 +491,7 @@ export default function FilesHandlerComponent({
                           <Progress
                             mt='4px'
                             size='sm'
-                            color={p.status === 'retrying' ? 'yellow' : 'blue'}
+                            color={p.retries ? 'yellow' : 'blue'}
                             value={p.file.size ? (p.loaded / p.file.size) * 100 : 0}
                           />
                         )}

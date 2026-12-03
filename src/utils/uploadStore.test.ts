@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { createUploadStore, type PendingUpload } from './uploadStore';
+import { createUploadStore, needsUpload, statusText, type PendingUpload } from './uploadStore';
 
 const item = (id: string, status: PendingUpload['status'] = 'pending'): PendingUpload => ({
   id,
@@ -57,5 +57,26 @@ describe('uploadStore', () => {
     store.add('k', [item('a', 'done'), item('b', 'error')]);
     store.removeWhere('k', (p) => p.status === 'done');
     expect(store.get('k').map((p) => p.id)).toEqual(['b']);
+  });
+});
+
+describe('needsUpload', () => {
+  it('si ya se subió y solo falló el guardado, no se vuelve a subir', () => {
+    expect(needsUpload(item('a'))).toBe(true);
+    const saved = { url: 'u', name: 'a.wav', mimeType: 'audio/wav', uploadedAt: 'x' };
+    expect(needsUpload({ ...item('a', 'error'), saved })).toBe(false);
+  });
+});
+
+describe('statusText', () => {
+  const MB = 1024 ** 2;
+  const big = (patch: Partial<PendingUpload>): PendingUpload => ({ ...item('a'), file: { name: 'a.wav', size: 20 * MB } as File, ...patch });
+  it('muestra avance y reintentos', () => {
+    expect(statusText(big({ status: 'pending' }))).toBe('20 MB');
+    expect(statusText(big({ status: 'uploading', loaded: 5 * MB }))).toBe('5.0 MB de 20 MB');
+    expect(statusText(big({ status: 'uploading', loaded: 12 * MB, retries: 2 }))).toBe('12 MB de 20 MB · reintentando (2)');
+    expect(statusText(big({ status: 'error', saved: { url: 'u', name: 'a', mimeType: 'x', uploadedAt: 'y' } }))).toBe(
+      'Subido, falta guardarlo en el evento'
+    );
   });
 });

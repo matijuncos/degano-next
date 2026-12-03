@@ -81,12 +81,10 @@ export async function uploadFile(
   // Chico: una sola request
   if (!needsMultipart(total)) {
     try {
-      const { signedUrl, url } = await api.post('/api/uploadToS3', {
-        fileName: file.name,
-        fileType,
-        bucket: 'events',
-        folder
-      });
+      const { signedUrl, url } = await withRetry(
+        () => api.post('/api/uploadToS3', { fileName: file.name, fileType, bucket: 'events', folder }),
+        retry
+      );
       await withRetry(() => put(signedUrl, file, fileType, (loaded) => onProgress(loaded, total), signal), retry);
       return done(url, fileType);
     } catch (err) {
@@ -97,13 +95,10 @@ export async function uploadFile(
   // Grande: en partes
   let started: { uploadId: string; key: string; url: string; fileType?: string; partUrls: string[] };
   try {
-    started = await api.post('/api/uploadMultipart', {
-      action: 'start',
-      fileName: file.name,
-      fileType,
-      fileSize: total,
-      folder
-    });
+    started = await withRetry(
+      () => api.post('/api/uploadMultipart', { action: 'start', fileName: file.name, fileType, fileSize: total, folder }),
+      retry
+    );
   } catch (err) {
     throw toFailure(err, file.name, signal);
   }
@@ -122,10 +117,15 @@ export async function uploadFile(
     onProgress(Math.min(sum, total), total);
   };
 
+  // Si una parte falla del todo, se cortan las demás (no siguen subiendo en vano)
+  const partsCtrl = new AbortController();
+  const stopParts = () => partsCtrl.abort();
+  signal.addEventListener('abort', stopParts, { once: true });
+
   try {
     await runPool(parts, PARALLEL_PARTS, (part) =>
       withRetry(() => {
-        if (signal.aborted) {
+        if (partsCtrl.signal.aborted) {
           const e = new Error('abort');
           e.name = 'AbortError';
           throw e;
@@ -140,9 +140,12 @@ export async function uploadFile(
             loadedByPart.set(part.partNumber, Math.min(loaded, part.end - part.start));
             report();
           },
-          signal
+          partsCtrl.signal
         );
-      }, retry)
+      }, retry).catch((err) => {
+        stopParts();
+        throw err;
+      })
     );
     // El cierre también se reintenta (un 500 de arranque en frío no tira 1 GB subido)
     const { url } = await withRetry(
@@ -154,8 +157,13 @@ export async function uploadFile(
     // Cancelar en S3 para no dejar partes cobrando (sin esperar: el motivo importa más)
     api.post('/api/uploadMultipart', { action: 'abort', key: started.key, uploadId: started.uploadId }).catch(() => {});
     throw toFailure(err, file.name, signal);
+  } finally {
+    signal.removeEventListener('abort', stopParts);
   }
 }
+
+/** Sin ningún avance durante este tiempo, la conexión se da por trabada (y se reintenta). */
+export const STALL_TIMEOUT_MS = 60_000;
 
 /** PUT real con XMLHttpRequest (fetch no informa el progreso de subida). */
 export const xhrPut: PutFn = (url, body, contentType, onProgress, signal) =>
@@ -163,12 +171,26 @@ export const xhrPut: PutFn = (url, body, contentType, onProgress, signal) =>
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', url);
     if (contentType) xhr.setRequestHeader('Content-Type', contentType);
-    xhr.upload.onprogress = (e) => onProgress(e.loaded);
+    // Conexión trabada: sin avance durante STALL_TIMEOUT_MS → error de red (se reintenta)
+    let stalled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const watch = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        stalled = true;
+        xhr.abort();
+      }, STALL_TIMEOUT_MS);
+    };
+    xhr.upload.onprogress = (e) => {
+      watch();
+      onProgress(e.loaded);
+    };
     xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new UploadHttpError(xhr.status)));
     xhr.onerror = () => reject(new UploadHttpError(0));
     xhr.ontimeout = () => reject(new UploadHttpError(0));
     const onAbort = () => xhr.abort();
     xhr.onabort = () => {
+      if (stalled) return reject(new UploadHttpError(0, 'Conexión trabada'));
       const e = new Error('abort');
       e.name = 'AbortError';
       reject(e);
@@ -180,7 +202,11 @@ export const xhrPut: PutFn = (url, body, contentType, onProgress, signal) =>
       return reject(e);
     }
     signal.addEventListener('abort', onAbort, { once: true });
-    xhr.onloadend = () => signal.removeEventListener('abort', onAbort);
+    xhr.onloadend = () => {
+      if (timer) clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+    };
+    watch();
     xhr.send(body);
   });
 

@@ -153,6 +153,23 @@ export function uploadErrorMessage(reason: UploadErrorReason, fileName: string, 
   }
 }
 
+/** Nombre seguro para la ruta en S3: sin barras ni caracteres de control, hasta 200 caracteres (conserva la extensión). */
+export function safeFileName(name: string): string {
+  // eslint-disable-next-line no-control-regex
+  let clean = String(name ?? '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/[\/\\]/g, '-').trim();
+  if (!clean) return 'archivo';
+  if (clean.length > 200) {
+    const ext = /\.[a-z0-9]{1,5}$/i.exec(clean)?.[0] || '';
+    clean = clean.slice(0, 200 - ext.length) + ext;
+  }
+  return clean;
+}
+
+/** Máximo para una key ya subida (al cerrar la subida en partes): video por extensión 100 MB, el resto 1 GB. */
+export function maxBytesForKey(key: string): number {
+  return resolveFileType(key, '').startsWith('video/') ? MAX_VIDEO_BYTES : MAX_FILE_BYTES;
+}
+
 export type StartPlan =
   | { ok: true; fileName: string; fileType: string; fileSize: number; folder: string; partCount: number }
   | { ok: false; error: string };
@@ -160,7 +177,8 @@ export type StartPlan =
 /** Valida el pedido de inicio de una subida en partes (lo usa /api/uploadMultipart). */
 export function planStart(body: unknown): StartPlan {
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
-  const fileName = typeof b.fileName === 'string' ? b.fileName.trim() : '';
+  const rawName = typeof b.fileName === 'string' ? b.fileName.trim() : '';
+  const fileName = rawName ? safeFileName(rawName) : '';
   const fileSize = typeof b.fileSize === 'number' ? b.fileSize : NaN;
   const folder = typeof b.folder === 'string' ? b.folder : '';
   if (!fileName || !Number.isFinite(fileSize)) return { ok: false, error: 'Faltan datos del archivo' };
