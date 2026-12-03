@@ -2833,7 +2833,8 @@ const EventPageContent = () => {
               notify({ message: 'Campos de música guardados exitosamente' });
             } catch (error) {
               console.error('Error saving music:', error);
-              notify({ type: 'defaultError', message: error instanceof Error ? error.message : undefined });
+              // El modal muestra el error y queda abierto (no se pierde lo cargado)
+              throw error;
             } finally {
               setLoadingCursor(false);
             }

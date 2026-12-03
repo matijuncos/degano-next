@@ -4,6 +4,7 @@ import clientPromise, { DB_NAME } from '@/lib/mongodb';
 import { NextResponse } from 'next/server';
 import { withAuth, AuthContext } from '@/lib/withAuth';
 import { sanitizeEventForRole } from '@/lib/sanitizeEvent';
+import { restoreBandPhones, validBandIds } from '@/utils/bandPhones';
 
 export const PUT = withAuth(async (context: AuthContext, req: Request) => {
   try {
@@ -13,17 +14,20 @@ export const PUT = withAuth(async (context: AuthContext, req: Request) => {
     const body = await req.json();
     const db = client.db(DB_NAME);
     const eventId = body._id;
-    const bandsWithIds = (body.bands || []).map((b: any) => ({
+    if (typeof eventId !== 'string' || !ObjectId.isValid(eventId)) {
+      return NextResponse.json({ error: 'Evento no válido' }, { status: 400 });
+    }
+    const bands = body.bands ?? [];
+    if (!validBandIds(bands)) {
+      return NextResponse.json({ error: 'Hay una banda sin identificador válido' }, { status: 400 });
+    }
+    // Un teléfono ofuscado ('****') nunca se guarda: se restaura el real del evento
+    const saved = await db.collection('events').findOne({ _id: new ObjectId(eventId) }, { projection: { bands: 1 } });
+    if (!saved) return NextResponse.json({ error: 'El evento no existe' }, { status: 404 });
+    const bandsWithIds = restoreBandPhones(bands, saved.bands).map((b: any) => ({
       ...b,
       _id: new ObjectId(b._id)
     }));
-
-    if (!eventId || !bandsWithIds) {
-      return NextResponse.json(
-        { error: 'Missing eventId or bands' },
-        { status: 400 }
-      );
-    }
 
     const event = await db
       .collection('events')

@@ -71,7 +71,7 @@ const MusicFieldsModal = ({
       console.error('Error saving music fields:', error);
       notify({
         type: 'defaultError',
-        message: 'Error al guardar los campos de música'
+        message: error instanceof Error && error.message ? error.message : 'Error al guardar los campos de música'
       });
     } finally {
       setIsSubmitting(false);
