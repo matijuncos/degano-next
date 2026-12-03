@@ -29,9 +29,14 @@ export function statusText(p: PendingUpload): string {
 }
 
 const EMPTY: PendingUpload[] = [];
+type Finished = { field: 'files' | 'musicFiles'; file: { url: string; name: string; mimeType: string; uploadedAt: string } };
+const NO_FINISHED: Finished[] = [];
 
 export function createUploadStore() {
   const state = new Map<string, PendingUpload[]>();
+  // Nuevo evento: archivos terminados por carpeta, hasta que la página los agrega
+  const finished = new Map<string, Finished[]>();
+  const keysFor = (folderId: string) => Array.from(state.keys()).filter((k) => k.startsWith(`${folderId}|`));
   const listeners = new Set<() => void>();
   const emit = () => listeners.forEach((fn) => fn());
   const set = (key: string, list: PendingUpload[]) => {
@@ -56,6 +61,29 @@ export function createUploadStore() {
     },
     removeWhere(key: string, pred: (p: PendingUpload) => boolean) {
       set(key, (state.get(key) ?? EMPTY).filter((p) => !pred(p)));
+    },
+    anyActiveFor(folderId: string): boolean {
+      return keysFor(folderId).some((k) => state.get(k)!.some((p) => p.status === 'uploading' || p.status === 'retrying'));
+    },
+    /** Elegidos y todavía no subidos (o con error) */
+    anyPendingFor(folderId: string): boolean {
+      return keysFor(folderId).some((k) => state.get(k)!.some((p) => p.status !== 'done'));
+    },
+    clearFor(folderId: string) {
+      keysFor(folderId).forEach((k) => state.delete(k));
+      finished.delete(folderId);
+      emit();
+    },
+    recordFinished(folderId: string, field: Finished['field'], file: Finished['file']) {
+      finished.set(folderId, [...(finished.get(folderId) ?? NO_FINISHED), { field, file }]);
+      emit();
+    },
+    finishedFor: (folderId: string): Finished[] => finished.get(folderId) ?? NO_FINISHED,
+    consumeFinished(folderId: string, urls: string[]) {
+      const rest = (finished.get(folderId) ?? NO_FINISHED).filter((f) => !urls.includes(f.file.url));
+      if (rest.length) finished.set(folderId, rest);
+      else finished.delete(folderId);
+      emit();
     },
     anyActive(): boolean {
       for (const list of state.values()) {

@@ -4,7 +4,7 @@
 // Lógica pura, testeada en eventFileAppend.test.ts.
 import { isRental } from './eventKind';
 import { isEventFolder } from './uploadRules';
-import type { FileListField } from './eventScope';
+import { renameFile, type FileListField } from './eventScope';
 
 export interface AppendedFile {
   url: string;
@@ -16,7 +16,7 @@ export interface AppendedFile {
 const FIELDS: FileListField[] = ['files', 'musicFiles'];
 
 export type FileAppendPlan =
-  | { ok: true; field: FileListField; file: AppendedFile; setFolderId?: string; alreadyThere?: true }
+  | { ok: true; field: FileListField; file: AppendedFile; alreadyThere?: true }
   | { ok: false; error: string };
 
 function asFile(f: any): AppendedFile | null {
@@ -38,12 +38,14 @@ export function planFileAppend(
 ): FileAppendPlan {
   const field = body.field as FileListField;
   if (!FIELDS.includes(field)) return { ok: false, error: 'Lista de archivos no válida' };
-  if (field === 'musicFiles' && isRental(event)) return { ok: false, error: 'Un alquiler no tiene archivos de Música' };
+  // Un alquiler no tiene Archivos ni Música (regla 11)
+  if (isRental(event)) return { ok: false, error: 'Un alquiler no tiene archivos' };
   const file = asFile(body.file);
   if (!file) return { ok: false, error: 'Archivo no válido' };
 
-  const folderId: string = event.folderId || (typeof body.folderId === 'string' ? body.folderId : '');
-  if (!folderId || !isEventFolder(folderId) || folderId.includes('/')) return { ok: false, error: 'Carpeta no válida' };
+  // La carpeta es SIEMPRE la del evento (a los eventos viejos se les asigna antes de subir)
+  const folderId: string = typeof event.folderId === 'string' ? event.folderId : '';
+  if (!folderId || !isEventFolder(folderId) || folderId.includes('/')) return { ok: false, error: 'El evento no tiene carpeta de archivos' };
 
   let url: URL;
   try {
@@ -56,9 +58,8 @@ export function planFileAppend(
     return { ok: false, error: 'El archivo no es de este evento' };
   }
 
-  const setFolderId = event.folderId ? undefined : folderId;
   const already = Array.isArray(event[field]) && event[field].some((f: any) => f?.url === file.url);
-  return already ? { ok: true, field, file, setFolderId, alreadyThere: true } : { ok: true, field, file, setFolderId };
+  return already ? { ok: true, field, file, alreadyThere: true } : { ok: true, field, file };
 }
 
 /**
@@ -69,4 +70,32 @@ export function overlayFileLists<T extends object>(data: T, lists: Partial<Recor
   const keys = Object.keys(lists) as FileListField[];
   if (!keys.length) return data;
   return { ...data, ...lists };
+}
+
+export interface FinishedFile {
+  field: FileListField;
+  file: AppendedFile;
+}
+
+/**
+ * Nuevo evento: agrega al formulario los archivos que terminaron de subirse (aunque
+ * la página se haya ido y vuelto). Solo AGREGA lo que falta: nunca devuelve una
+ * lista entera, así no resucita lo que se borró ni deshace un renombre.
+ */
+export function mergeFinishedFiles<T extends Record<string, any>>(data: T, finished: FinishedFile[]): T {
+  let next: Record<string, any> = data;
+  for (const { field, file } of finished) {
+    const list: any[] = Array.isArray(next[field]) ? next[field] : [];
+    if (list.some((f) => f?.url === file.url)) continue;
+    next = { ...next, [field]: [...list, file] };
+  }
+  return next as T;
+}
+
+export type FileOp = { op: 'remove'; url: string } | { op: 'rename'; url: string; name: string };
+
+/** Quitar / renombrar UN archivo de una lista (lo aplica el servidor sobre la lista guardada). */
+export function applyFileOp<T extends { url: string; name: string }>(list: T[], op: FileOp): T[] {
+  if (op.op === 'remove') return list.filter((f) => f.url !== op.url);
+  return renameFile(list, op.url, op.name);
 }

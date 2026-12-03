@@ -20,7 +20,7 @@ import { Dropzone } from '@mantine/dropzone';
 import { useRef, useState, useSyncExternalStore } from 'react';
 import { nanoid } from 'nanoid';
 import { useDeganoCtx } from '@/context/DeganoContext';
-import { listUpdateBody, fileInFolder, renameFile, withFileList, FileListField } from '@/utils/eventScope';
+import { fileInFolder, renameFile, FileListField } from '@/utils/eventScope';
 import { MAX_FILE_BYTES, uploadErrorMessage, validateUpload, type UploadErrorReason } from '@/utils/uploadRules';
 import { processSequentially } from '@/utils/uploadQueue';
 import { jsonApi, uploadFile, UploadFailure, xhrPut } from '@/utils/uploadFile';
@@ -42,6 +42,40 @@ interface EventFile {
 const runningKeys = new Set<string>();
 const controllers = new Map<string, AbortController>();
 const lastProgress = new Map<string, number>();
+
+// Cambios de la lista de un evento creado, de a UN archivo en el servidor
+// (/api/eventFiles). Cada respuesta trae la lista guardada; se aplica al evento
+// abierto solo si es ESE evento y si es la respuesta más nueva de esa lista
+// (dos cambios seguidos pueden responder en otro orden).
+let opSeq = 0;
+const appliedSeq = new Map<string, number>();
+async function eventFilesRequest(
+  eventId: string,
+  field: FileListField,
+  body: Record<string, unknown>,
+  setCtxEvent: (updater: (prev: any) => any) => void
+): Promise<void> {
+  const seq = ++opSeq;
+  const res = await fetch('/api/eventFiles', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ _id: eventId, field, ...body })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.error || `Error ${res.status}`);
+  const listKey = `${eventId}|${field}`;
+  if (seq < (appliedSeq.get(listKey) ?? 0)) return;
+  appliedSeq.set(listKey, seq);
+  setCtxEvent((prev: any) => (prev && String(prev._id) === eventId ? { ...prev, [field]: data.list } : prev));
+}
+
+/** Borra de S3 un archivo que quedó sin evento (se canceló después de subirlo). */
+const discardUploaded = (url: string) =>
+  fetch('/api/deleteFromS3', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url, bucket: 'events' })
+  }).catch(() => {});
 
 interface LoadingState {
   fetchingFiles: boolean;
@@ -160,47 +194,48 @@ export default function FilesHandlerComponent({
     // Sin crear todavía: solo a la carpeta propia del formulario (nunca otra)
     if (!eventId && !ev.folderId) return;
 
-    // folderId único para los archivos de este evento. Si el evento ya tiene
-    // uno se reutiliza; si no (eventos viejos), se genera y el servidor lo
-    // guarda con el primer archivo.
-    const folderId: string = ev.folderId || `evt-${nanoid()}`;
+    const setCtxEvent = ctx.setSelectedEvent as (updater: (prev: any) => any) => void;
+    runningKeys.add(key);
+    ensureUnloadGuard();
+
+    // Carpeta de los archivos del evento. Evento viejo sin carpeta: el servidor
+    // le asigna una ANTES de subir (atómico: Archivos y Música a la vez usan la misma)
+    let folderId: string = ev.folderId;
+    if (!folderId && eventId) {
+      try {
+        const res = await fetch('/api/eventFiles', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ _id: eventId, action: 'folder' })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.folderId) throw new Error(data?.error || 'No se pudo preparar la carpeta del evento');
+        folderId = data.folderId;
+        setCtxEvent((prev: any) => (prev && String(prev._id) === eventId ? { ...prev, folderId } : prev));
+      } catch (error: any) {
+        runningKeys.delete(key);
+        notify({ type: 'defaultError', message: error?.message || 'No se pudo preparar la carpeta del evento' });
+        return;
+      }
+    }
     const folder = subfolder ? `${folderId}/${subfolder}` : folderId;
-    // Evento sin crear: la lista se arma acá y se le pasa al formulario
-    let draftList: EventFile[] = [...(ev[field] || [])];
-    const notifyForm = onEventUpdated;
-    const setCtxEvent = ctx.setSelectedEvent;
 
     // Guarda UN archivo terminado
     const persist = async (saved: EventFile, fileName: string) => {
       if (!eventId) {
-        draftList = [...draftList, saved];
-        // El formulario agrega SOLO esta lista sobre su versión más nueva
-        notifyForm?.(withFileList(eventRef.current ?? ev, field, draftList, folderId));
+        // Nuevo evento: queda registrado por carpeta y la página lo agrega a su
+        // formulario (aunque se haya cambiado de pestaña, o se fue y volvió)
+        uploadStore.recordFinished(folderId, field, saved);
         return;
       }
       // Evento creado: el servidor lo agrega ($push) sin pisar otros cambios
-      let res: Response;
       try {
-        res = await fetch('/api/eventFiles', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ _id: eventId, field, file: saved, folderId })
-        });
-      } catch {
-        throw new UploadFailure('save', fileName, 'sin conexión');
+        await eventFilesRequest(eventId, field, { action: 'append', file: saved }, setCtxEvent);
+      } catch (error: any) {
+        throw new UploadFailure('save', fileName, error?.message === 'Failed to fetch' ? 'sin conexión' : error?.message);
       }
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new UploadFailure('save', fileName, data?.error);
-      // Actualiza el evento abierto solo si sigue siendo ESTE (puede ser otro)
-      setCtxEvent((prev: any) =>
-        prev && String(prev._id) === eventId
-          ? { ...prev, [field]: data.list, ...(data.folderId ? { folderId: data.folderId } : {}) }
-          : prev
-      );
     };
 
-    runningKeys.add(key);
-    ensureUnloadGuard();
     const results = await processSequentially(toUpload, async (p) => {
       // Lo quitaron mientras esperaba su turno
       if (!uploadStore.has(key, p.id)) throw new UploadFailure('aborted', p.file.name);
@@ -225,6 +260,11 @@ export default function FilesHandlerComponent({
             uploadStore.update(key, p.id, { retries: (current?.retries || 0) + 1 });
           }
         });
+        // Lo quitaron justo cuando terminaba de subirse: no va al evento
+        if (!uploadStore.has(key, p.id)) {
+          if (needsUpload(p)) discardUploaded(saved.url);
+          throw new UploadFailure('aborted', p.file.name);
+        }
         uploadStore.update(key, p.id, { saved });
         await persist(saved, p.file.name);
         uploadStore.update(key, p.id, { status: 'done', loaded: p.file.size });
@@ -281,17 +321,16 @@ export default function FilesHandlerComponent({
         return;
       }
 
-      // 1. Sacarlo del evento (solo esta lista). Si esto falla, el archivo NO se
-      // borra de S3 (antes se borraba primero y podía perderse)
-      const updatedFiles = files.filter((f) => f.url !== fileUrl);
-      const saveRes = await fetch('/api/updateEvent', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(listUpdateBody(selectedEvent._id, field, updatedFiles))
+      // 1. Sacarlo del evento (en el servidor, solo ESE archivo: no pisa una
+      // subida en curso). Si esto falla, el archivo NO se borra de S3
+      await eventFilesRequest(
+        String(selectedEvent._id),
+        field,
+        { action: 'remove', url: fileUrl },
+        ctx.setSelectedEvent as (updater: (prev: any) => any) => void
+      ).catch((error) => {
+        throw new Error(error?.message || 'No se pudo quitar el archivo del evento');
       });
-      const data = await saveRes.json().catch(() => ({}));
-      if (!saveRes.ok) throw new Error(data?.error || 'No se pudo quitar el archivo del evento');
-      setSelectedEvent(data.event || { ...selectedEvent, [field]: updatedFiles });
 
       // 2. Recién ahora, borrarlo de S3
       await fetch('/api/deleteFromS3', {
@@ -301,9 +340,9 @@ export default function FilesHandlerComponent({
       });
 
       notify({ message: 'Archivo eliminado' });
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error deleting file:', error);
-      notify({ type: 'defaultError', message: 'Error al eliminar archivo' });
+      notify({ type: 'defaultError', message: error?.message || 'Error al eliminar archivo' });
     } finally {
       setLoading((prev) => ({ ...prev, deletingFile: null }));
     }
@@ -322,14 +361,12 @@ export default function FilesHandlerComponent({
     notify({ loading: true });
     setRenaming(true);
     try {
-      const res = await fetch('/api/updateEvent', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(listUpdateBody(selectedEvent._id, field, updated))
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data?.error || 'No se pudo renombrar');
-      setSelectedEvent(data.event || { ...selectedEvent, [field]: updated });
+      await eventFilesRequest(
+        String(selectedEvent._id),
+        field,
+        { action: 'rename', url: fileUrl, name: editName },
+        ctx.setSelectedEvent as (updater: (prev: any) => any) => void
+      );
       notify({ message: 'Nombre actualizado' });
     } catch (error: any) {
       notify({ type: 'defaultError', message: error?.message });

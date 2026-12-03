@@ -72,7 +72,7 @@ export async function uploadFile(
   if (rejection) throw new UploadFailure(rejection, file.name);
   const fileType = resolveFileType(file.name, file.type);
   const total = file.size;
-  const retry = { sleep, onRetry: () => onRetry?.() };
+  const retry = { sleep, signal, onRetry: () => onRetry?.() };
   const done = (url: string, mimeType: string): UploadedFile => {
     onProgress(total, total);
     return { url, name: file.name, mimeType, uploadedAt: new Date().toISOString() };
@@ -101,6 +101,12 @@ export async function uploadFile(
     );
   } catch (err) {
     throw toFailure(err, file.name, signal);
+  }
+
+  // Lo cancelaron mientras arrancaba: no subir nada
+  if (signal.aborted) {
+    api.post('/api/uploadMultipart', { action: 'abort', key: started.key, uploadId: started.uploadId }).catch(() => {});
+    throw new UploadFailure('aborted', file.name);
   }
 
   const parts = planParts(total);
@@ -142,7 +148,7 @@ export async function uploadFile(
           },
           partsCtrl.signal
         );
-      }, retry).catch((err) => {
+      }, { ...retry, signal: partsCtrl.signal }).catch((err) => {
         stopParts();
         throw err;
       })

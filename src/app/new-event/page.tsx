@@ -31,7 +31,7 @@ import { useConfirm } from '@/components/ConfirmModal/useConfirm';
 import EventKindChooser from '@/components/EventKindChooser/EventKindChooser';
 import RentalBadge from '@/components/EventKindChooser/RentalBadge';
 import { fileInFolder, withFileList, type FileListField } from '@/utils/eventScope';
-import { overlayFileLists } from '@/utils/eventFileAppend';
+import { mergeFinishedFiles, overlayFileLists } from '@/utils/eventFileAppend';
 import { uploadStore } from '@/utils/uploadStore';
 import {
   EventKind,
@@ -137,6 +137,39 @@ const NewEventPage = () => {
     [saveDraft]
   );
 
+  // Archivos que terminaron de subirse (registrados por carpeta, fuera de esta
+  // página): se AGREGAN al formulario. Funciona aunque se haya cambiado de
+  // pestaña o se haya ido y vuelto a Nuevo evento; nunca reemplaza la lista,
+  // así no vuelve lo que se borró ni se deshace un renombre.
+  const mergeFinished = useCallback(() => {
+    const current = currentFormDataRef.current;
+    const folderId = current?.folderId;
+    if (!folderId) return;
+    const finished = uploadStore.finishedFor(folderId);
+    if (!finished.length) return;
+    const next = mergeFinishedFiles(current, finished);
+    uploadStore.consumeFinished(folderId, finished.map((f) => f.file.url));
+    if (next === current) return;
+    fileListsRef.current = { ...fileListsRef.current, files: next.files || [], musicFiles: next.musicFiles || [] };
+    currentFormDataRef.current = next;
+    setEvent(next);
+    saveDraft(next, formStateRef.current);
+  }, [saveDraft]);
+
+  useEffect(() => {
+    if (!draftReady) return;
+    mergeFinished();
+    return uploadStore.subscribe(mergeFinished);
+  }, [draftReady, mergeFinished]);
+
+  /** Hay archivos subiendo para este evento: no se puede empezar de cero ni cambiar el tipo */
+  const blockedByUploads = () => {
+    const folderId = currentFormDataRef.current?.folderId;
+    if (!folderId || !uploadStore.anyActiveFor(folderId)) return false;
+    notify({ type: 'defaultError', message: 'Esperá a que terminen de subir los archivos.' });
+    return true;
+  };
+
   // Al entrar: recuperar el borrador vigente (y la tab donde estaban)
   useEffect(() => {
     if (!user?.sub || draftReady) return;
@@ -167,12 +200,15 @@ const NewEventPage = () => {
   }, [formState, draftReady]);
 
   const startOver = async () => {
+    if (blockedByUploads()) return;
     const ok = await confirm({
       title: '¿Empezar de cero?',
       message: 'Se borra todo lo cargado en este evento nuevo. No se puede deshacer.',
       confirmLabel: 'Empezar de cero'
     });
     if (!ok) return;
+    // Lo elegido y no subido de este evento también se descarta
+    if (currentFormDataRef.current?.folderId) uploadStore.clearFor(currentFormDataRef.current.folderId);
     draft.clear();
     const fresh: EventModel = { ...INITIAL_EVENT_STATE, folderId: `evt-${nanoid()}` };
     fileListsRef.current = {};
@@ -287,6 +323,7 @@ const NewEventPage = () => {
     const data = currentFormDataRef.current;
     // Una vez creado, el tipo queda fijo (y sus archivos ya son del evento)
     if (!canChangeKind(event) || !canChangeKind(data)) return;
+    if (blockedByUploads()) return;
     let base: EventModel = data;
     if (next === 'alquiler' && kind !== 'alquiler') {
       const hidden = hasRentalHiddenData(data as any);
@@ -339,11 +376,21 @@ const NewEventPage = () => {
   };
 
   const saveEvent = async (pageEvent: EventModel) => {
-    // Archivos subiendo: si se crea ahora, quedarían afuera del evento
-    if (uploadStore.anyActive()) {
+    // Archivos de ESTE evento subiendo o elegidos sin subir: si se crea ahora,
+    // quedarían afuera del evento
+    const folderId = currentFormDataRef.current?.folderId || pageEvent.folderId;
+    if (folderId && uploadStore.anyActiveFor(folderId)) {
       notify({ type: 'defaultError', message: 'Esperá a que terminen de subir los archivos antes de finalizar.' });
       return;
     }
+    if (folderId && uploadStore.anyPendingFor(folderId)) {
+      notify({
+        type: 'defaultError',
+        message: 'Hay archivos elegidos que no se subieron: subilos o quitalos (pestañas Archivos / Música) antes de finalizar.'
+      });
+      return;
+    }
+    mergeFinished();
     const formEvent = withLists(pageEvent);
     // El tipo lo fija esta página; un alquiler no manda Show/Música/Timing/Archivos
     const newEvent: EventModel =
@@ -406,6 +453,7 @@ const NewEventPage = () => {
       draft.finish();
       setRestoredAt(null);
       addEventToList(data.event);
+      if (folderId) uploadStore.clearFor(folderId);
       setEvent(data.event);
 
       // Alquiler: no tiene Archivos → a la página del alquiler.

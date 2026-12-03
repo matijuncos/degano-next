@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { planFileAppend, overlayFileLists } from './eventFileAppend';
+import { planFileAppend, overlayFileLists, mergeFinishedFiles, applyFileOp } from './eventFileAppend';
 
 const file = (url: string) => ({ url, name: 'set.wav', mimeType: 'audio/wav', uploadedAt: '2026-12-03T10:00:00.000Z' });
 const BUCKET = 'https://degano-events-files.s3.us-east-2.amazonaws.com';
@@ -9,7 +9,7 @@ describe('planFileAppend', () => {
 
   it('agrega el archivo de la carpeta del evento', () => {
     const r = planFileAppend({ field: 'files', file: file(`${BUCKET}/evt-1/b-set.wav`), folderId: 'evt-1' }, event);
-    expect(r).toEqual({ ok: true, field: 'files', file: file(`${BUCKET}/evt-1/b-set.wav`), setFolderId: undefined });
+    expect(r).toEqual({ ok: true, field: 'files', file: file(`${BUCKET}/evt-1/b-set.wav`) });
   });
 
   it('música: solo de la subcarpeta musica', () => {
@@ -28,13 +28,14 @@ describe('planFileAppend', () => {
     expect(planFileAppend({ field: 'files', file: { url: `${BUCKET}/evt-1/b.wav` }, folderId: 'evt-1' }, event).ok).toBe(false);
   });
 
-  it('evento viejo sin carpeta: toma la del pedido', () => {
+  it('evento sin carpeta: no se acepta (la carpeta se asigna antes de subir)', () => {
     const r = planFileAppend({ field: 'files', file: file(`${BUCKET}/evt-9/b.wav`), folderId: 'evt-9' }, { _id: 'e2' });
-    expect(r).toMatchObject({ ok: true, setFolderId: 'evt-9' });
+    expect(r.ok).toBe(false);
   });
 
-  it('un alquiler no tiene archivos de Música', () => {
+  it('un alquiler no tiene archivos (ni Archivos ni Música)', () => {
     const rental = { ...event, eventKind: 'alquiler' };
+    expect(planFileAppend({ field: 'files', file: file(`${BUCKET}/evt-1/b.wav`), folderId: 'evt-1' }, rental).ok).toBe(false);
     expect(planFileAppend({ field: 'musicFiles', file: file(`${BUCKET}/evt-1/musica/b.wav`), folderId: 'evt-1' }, rental).ok).toBe(false);
   });
 
@@ -50,5 +51,38 @@ describe('overlayFileLists', () => {
     const next = overlayFileLists(stale, { files: [file('u1')] });
     expect(next).toEqual({ ...stale, files: [file('u1')] });
     expect(overlayFileLists(stale, {})).toBe(stale);
+  });
+});
+
+describe('mergeFinishedFiles', () => {
+  const base = { type: 'Boda', folderId: 'evt-1', files: [file('a')], musicFiles: [] as any[] };
+  it('agrega los terminados que faltan, una sola vez', () => {
+    const r = mergeFinishedFiles(base, [
+      { field: 'files', file: file('b') },
+      { field: 'musicFiles', file: file('m') },
+      { field: 'files', file: file('a') }
+    ]);
+    expect(r.files.map((f: any) => f.url)).toEqual(['a', 'b']);
+    expect(r.musicFiles.map((f: any) => f.url)).toEqual(['m']);
+    expect(r.type).toBe('Boda');
+  });
+  it('sin nada nuevo: el mismo objeto', () => {
+    expect(mergeFinishedFiles(base, [])).toBe(base);
+    expect(mergeFinishedFiles(base, [{ field: 'files', file: file('a') }])).toBe(base);
+  });
+  it('no resucita lo borrado: solo agrega lo que llega', () => {
+    const withoutA = { ...base, files: [] };
+    expect(mergeFinishedFiles(withoutA, [{ field: 'files', file: file('b') }]).files.map((f: any) => f.url)).toEqual(['b']);
+  });
+});
+
+describe('applyFileOp', () => {
+  const list = [file('a'), file('b')];
+  it('quita por url', () => {
+    expect(applyFileOp(list, { op: 'remove', url: 'a' }).map((f) => f.url)).toEqual(['b']);
+  });
+  it('renombra conservando la extensión', () => {
+    const r = applyFileOp([{ ...file('a'), name: 'set.wav' }], { op: 'rename', url: 'a', name: 'final' });
+    expect(r[0].name).toBe('final.wav');
   });
 });

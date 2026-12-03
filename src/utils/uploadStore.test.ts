@@ -80,3 +80,29 @@ describe('statusText', () => {
     );
   });
 });
+
+describe('terminados por carpeta (Nuevo evento)', () => {
+  it('se registran, se leen y se consumen', () => {
+    const store = createUploadStore();
+    const fn = vi.fn();
+    store.subscribe(fn);
+    const f = { url: 'u', name: 'a.wav', mimeType: 'audio/wav', uploadedAt: 'x' };
+    store.recordFinished('evt-1', 'files', f);
+    expect(store.finishedFor('evt-1')).toEqual([{ field: 'files', file: f }]);
+    expect(store.finishedFor('evt-2')).toEqual([]);
+    store.consumeFinished('evt-1', ['u']);
+    expect(store.finishedFor('evt-1')).toEqual([]);
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
+  it('activo / pendiente por carpeta', () => {
+    const store = createUploadStore();
+    store.add('evt-1|files', [item('a', 'uploading')]);
+    store.add('evt-2|musicFiles', [item('b')]);
+    expect(store.anyActiveFor('evt-1')).toBe(true);
+    expect(store.anyActiveFor('evt-2')).toBe(false);
+    expect(store.anyPendingFor('evt-2')).toBe(true);
+    expect(store.anyPendingFor('evt-3')).toBe(false);
+    store.clearFor('evt-2');
+    expect(store.get('evt-2|musicFiles')).toEqual([]);
+  });
+});

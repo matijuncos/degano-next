@@ -255,3 +255,26 @@ describe('xhrPut: conexión trabada', () => {
     expect(err.status).toBe(0);
   });
 });
+
+describe('uploadFile: cancelar mientras arranca', () => {
+  it('cancelado durante start: no sube ninguna parte y cancela en S3', async () => {
+    const ctrl = new AbortController();
+    const { api, calls } = fakeApi({
+      start: (body) => {
+        ctrl.abort(); // el usuario tocó quitar mientras arrancaba
+        return {
+          uploadId: 'up-1',
+          key: 'evt-1/x-big.wav',
+          url: 'u',
+          partSize: 10 * MB,
+          partUrls: Array.from({ length: Math.ceil(body.fileSize / (10 * MB)) }, (_, i) => `p/${i + 1}`)
+        };
+      }
+    });
+    const put = vi.fn(okPut);
+    const err = await uploadFile(fakeFile('big.wav', 30 * MB), 'evt-1', { ...deps(api, put), signal: ctrl.signal }).catch((e) => e);
+    expect(err.reason).toBe('aborted');
+    expect(put).not.toHaveBeenCalled();
+    expect(calls.some((c) => c.body.action === 'abort')).toBe(true);
+  });
+});

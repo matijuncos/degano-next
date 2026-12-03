@@ -10,6 +10,7 @@ import {
   AbortMultipartUploadCommand,
   CompleteMultipartUploadCommand,
   CreateMultipartUploadCommand,
+  DeleteObjectCommand,
   HeadObjectCommand,
   ListPartsCommand,
   UploadPartCommand
@@ -19,6 +20,7 @@ import { nanoid } from 'nanoid';
 import { requirePermission } from '@/lib/requireAuth';
 import { rateLimit } from '@/lib/rateLimit';
 import { s3, EVENTS_BUCKET, publicS3Url } from '@/lib/s3Client';
+import clientPromise, { DB_NAME } from '@/lib/mongodb';
 import { isEventUploadKey, maxBytesForKey, PART_SIZE, PART_URL_EXPIRES_S, planStart } from '@/utils/uploadRules';
 
 const bad = (error: string) => NextResponse.json({ error }, { status: 400 });
@@ -27,8 +29,19 @@ async function abortUpload(key: string, uploadId: string) {
   try {
     await s3.send(new AbortMultipartUploadCommand({ Bucket: EVENTS_BUCKET, Key: key, UploadId: uploadId }));
   } catch (err: any) {
-    // Ya completada o ya cancelada: nada que hacer
     if (err?.name !== 'NoSuchUpload') throw err;
+    // Ya no existe la subida. Si llegó a cerrarse (el navegador no se enteró y
+    // la dio por fallida), el archivo quedó en S3 sin ningún evento: se borra
+    // (el bucket tiene versionado, se puede recuperar)
+    const head = await s3.send(new HeadObjectCommand({ Bucket: EVENTS_BUCKET, Key: key })).catch(() => null);
+    if (!head) return;
+    // Nunca borrar un archivo que algún evento usa
+    const url = publicS3Url(EVENTS_BUCKET, key);
+    const db = (await clientPromise).db(DB_NAME);
+    const used = await db
+      .collection('events')
+      .findOne({ $or: [{ 'files.url': url }, { 'musicFiles.url': url }] }, { projection: { _id: 1 } });
+    if (!used) await s3.send(new DeleteObjectCommand({ Bucket: EVENTS_BUCKET, Key: key }));
   }
 }
 

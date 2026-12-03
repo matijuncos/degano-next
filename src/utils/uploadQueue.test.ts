@@ -115,3 +115,22 @@ describe('processSequentially', () => {
     expect(fn).toHaveBeenCalledTimes(3);
   });
 });
+
+describe('withRetry con cancelación', () => {
+  it('cancelar durante la espera corta enseguida', async () => {
+    const ctrl = new AbortController();
+    let calls = 0;
+    const p = withRetry(
+      async () => {
+        calls++;
+        throw new UploadHttpError(0);
+      },
+      { signal: ctrl.signal }
+    ).catch((e) => e.name);
+    setTimeout(() => ctrl.abort(), 10);
+    const started = Date.now();
+    expect(await p).toBe('AbortError');
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(calls).toBe(1);
+  });
+});

@@ -31,19 +31,38 @@ export async function withRetry<T>(
     attempts?: number;
     sleep?: (ms: number) => Promise<void>;
     onRetry?: (attempt: number, err: unknown) => void;
+    /** Cancelar corta también la espera entre intentos */
+    signal?: AbortSignal;
   } = {}
 ): Promise<T> {
   const attempts = opts.attempts ?? MAX_ATTEMPTS;
   const sleep = opts.sleep ?? defaultSleep;
+  const { signal } = opts;
   for (let attempt = 1; ; attempt++) {
     try {
       return await fn(attempt);
     } catch (err) {
-      if (attempt >= attempts || !isRetryable(err)) throw err;
+      if (attempt >= attempts || !isRetryable(err) || signal?.aborted) throw err;
       opts.onRetry?.(attempt, err);
-      await sleep(retryDelayMs(attempt));
+      await (signal ? abortable(sleep(retryDelayMs(attempt)), signal) : sleep(retryDelayMs(attempt)));
     }
   }
+}
+
+const abortError = () => {
+  const e = new Error('abort');
+  e.name = 'AbortError';
+  return e;
+};
+
+/** La promesa, o AbortError apenas se cancela. */
+function abortable<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(abortError());
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortError());
+    signal.addEventListener('abort', onAbort, { once: true });
+    p.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
 }
 
 /**
