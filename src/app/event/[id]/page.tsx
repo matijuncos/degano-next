@@ -331,10 +331,8 @@ const MainInformation = ({
         headers: {
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({
-          ...selectedEvent,
-          extraClients: updatedExtraClients
-        })
+        // Solo _id + lo que cambia (regla 10): una copia vieja no pisa el resto
+        body: JSON.stringify({ _id: selectedEvent._id, extraClients: updatedExtraClients })
       });
 
       const data = await response.json();
@@ -376,16 +374,14 @@ const MainInformation = ({
         method: 'PUT',
         cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...selectedEvent,
-          extraClients: updatedExtraClients
-        })
+        // Solo _id + lo que cambia (regla 10): una copia vieja no pisa el resto
+        body: JSON.stringify({ _id: selectedEvent._id, extraClients: updatedExtraClients })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Error al actualizar');
       const eventToUse =
         data.event || { ...selectedEvent, extraClients: updatedExtraClients };
-      setSelectedEvent(eventToUse);
+      setSelectedEvent((prev: any) => keepFileLists(eventToUse, prev));
       updateEventInList(eventToUse);
       notify({ message: 'Cliente extra eliminado' });
     } catch (error) {
@@ -436,7 +432,7 @@ const MainInformation = ({
         throw new Error(result.error || 'No se pudo confirmar');
       }
       const eventToUse = result.event || { ...selectedEvent, equipmentArrivalConfirmedFor: key };
-      setSelectedEvent(eventToUse);
+      setSelectedEvent((prev: any) => keepFileLists(eventToUse, prev));
       updateEventInList(eventToUse);
       notify({ message: 'Llegada confirmada: los equipos quedan reservados desde esa fecha' });
     } catch (error: any) {
@@ -1140,12 +1136,13 @@ const MusicInformation = ({
         method: 'PUT',
         cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updatedEvent)
+        // Solo _id + lo que cambia (regla 10)
+        body: JSON.stringify({ _id: selectedEvent._id, ...updates })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Error al eliminar');
       const ev = data.event || updatedEvent;
-      setSelectedEvent(ev);
+      setSelectedEvent((prev: any) => keepFileLists(ev, prev));
       updateEventInList(ev);
       notify({ message: successMsg });
     } catch (e) {
@@ -2082,17 +2079,18 @@ const TimingInformation = ({
         method: 'PUT',
         cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(optimisticEvent)
+        // Solo _id + lo que cambia (regla 10)
+        body: JSON.stringify({ _id: selectedEvent._id, timing: newTiming })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Error al actualizar');
       const eventToUse = data.event || optimisticEvent;
-      setSelectedEvent(eventToUse);
+      setSelectedEvent((prev: any) => keepFileLists(eventToUse, prev));
       updateEventInList(eventToUse);
       notify();
     } catch (error) {
       // Revertir al orden original (nuevo objeto para forzar re-render)
-      setSelectedEvent({ ...previousEvent });
+      setSelectedEvent((prev: any) => keepFileLists({ ...previousEvent }, prev));
       notify({ type: 'defaultError' });
       console.error('Error reordering timing:', error);
     } finally {
@@ -2451,7 +2449,7 @@ const EventPageContent = () => {
         body: JSON.stringify(editedEvent)
       });
       const { event } = await response.json();
-      setSelectedEvent(event);
+      setSelectedEvent((prev: any) => keepFileLists(event, prev));
       updateEventInList(event);
       notify();
     } catch (err) {
@@ -2796,7 +2794,7 @@ const EventPageContent = () => {
           <EquipmentChangeNotice
             event={eventForFiles}
             onEventUpdated={(ev) => {
-              setSelectedEvent(ev);
+              setSelectedEvent((prev: any) => keepFileLists(ev, prev));
               updateEventInList(ev);
             }}
           />
@@ -2829,7 +2827,8 @@ const EventPageContent = () => {
                   headers: {
                     'Content-Type': 'application/json'
                   },
-                  body: JSON.stringify(updatedEvent)
+                  // Solo _id + lo que cambia (regla 10)
+                  body: JSON.stringify({ _id: selectedEvent._id, ...updates })
                 }
               );
 
@@ -2856,11 +2855,11 @@ const EventPageContent = () => {
 
               if (refetchResponse.ok) {
                 const { event } = await refetchResponse.json();
-                setSelectedEvent(event);
+                setSelectedEvent((prev: any) => keepFileLists(event, prev));
                 updateEventInList(event);
               } else {
                 // Si falla el refetch, usar los datos locales
-                setSelectedEvent(updatedEvent);
+                setSelectedEvent((prev: any) => keepFileLists(updatedEvent, prev));
                 updateEventInList(updatedEvent);
               }
 

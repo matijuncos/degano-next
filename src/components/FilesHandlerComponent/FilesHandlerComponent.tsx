@@ -134,7 +134,8 @@ export default function FilesHandlerComponent({
     );
     onFileOp?.(eventId, opField, op);
   };
-  const [showUploadSection, setShowUploadSection] = useState(false);
+  // Al volver a la pestaña con subidas en curso (o archivos elegidos), la sección arranca abierta
+  const [showUploadSection, setShowUploadSection] = useState(() => pending.length > 0);
   const [loading, setLoading] = useState<LoadingState>({
     fetchingFiles: false,
     uploading: false,

@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
-import { notifications } from '@mantine/notifications';
+import { notifications, notificationsStore } from '@mantine/notifications';
+import { notifyMode } from '@/utils/notifyMode';
 import { IconCheck, IconX } from '@tabler/icons-react';
 
 const useNotification = () => {
@@ -45,7 +46,10 @@ const useNotification = () => {
             icon: <IconX />,
           };
         }
-        notifications.update(notificationProps);
+        // Sin un "Cargando..." en pantalla, update no muestra nada: se muestra una nueva
+        const { notifications: shown, queue } = notificationsStore.getState();
+        if (notifyMode([...shown, ...queue], notificationProps.id) === 'update') notifications.update(notificationProps);
+        else notifications.show(notificationProps);
       }
     },
     []

@@ -134,9 +134,17 @@ describe('clampFileName / pickAbandonedFolder', () => {
     expect(clampFileName('a'.repeat(250))).toHaveLength(200);
     expect(clampFileName('corto')).toBe('corto');
   });
-  it('adopta una carpeta solo si hay exactamente una', () => {
-    expect(pickAbandonedFolder(['evt-1'])).toBe('evt-1');
+  const at = (iso: string) => ({ file: { uploadedAt: iso } });
+  it('sin carpetas no adopta nada; con una, esa', () => {
     expect(pickAbandonedFolder([])).toBeNull();
-    expect(pickAbandonedFolder(['evt-1', 'evt-2'])).toBeNull();
+    expect(pickAbandonedFolder([{ folderId: 'evt-1', finished: [at('2026-12-03T10:00:00.000Z')] }])).toBe('evt-1');
+  });
+  it('con varias adopta la del último archivo terminado (antes no adoptaba ninguna y quedaban sin evento)', () => {
+    expect(
+      pickAbandonedFolder([
+        { folderId: 'evt-1', finished: [at('2026-12-03T10:00:00.000Z'), at('2026-12-03T12:00:00.000Z')] },
+        { folderId: 'evt-2', finished: [at('2026-12-03T11:00:00.000Z')] }
+      ])
+    ).toBe('evt-1');
   });
 });

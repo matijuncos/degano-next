@@ -201,7 +201,9 @@ const NewEventPage = () => {
       // Sin borrador, pero con archivos que terminaron de subirse después de
       // salir de esta página (memoria de esta pestaña del navegador): se toma esa
       // carpeta para no dejarlos sin evento
-      const abandoned = pickAbandonedFolder(uploadStore.foldersWithFinished());
+      const abandoned = pickAbandonedFolder(
+        uploadStore.foldersWithFinished().map((folderId) => ({ folderId, finished: uploadStore.finishedFor(folderId) }))
+      );
       if (abandoned) {
         const adopted: EventModel = { ...currentFormDataRef.current, folderId: abandoned };
         currentFormDataRef.current = adopted;

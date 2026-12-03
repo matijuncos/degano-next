@@ -129,7 +129,23 @@ export function keepFileLists<T extends Record<string, any>>(saved: T, prev: Rec
   return { ...saved, files: prev.files, musicFiles: prev.musicFiles };
 }
 
-/** Sin borrador: se adopta la carpeta con archivos terminados solo si hay exactamente una (si no, no se adivina). */
-export function pickAbandonedFolder(folders: string[]): string | null {
-  return folders.length === 1 ? folders[0] : null;
+/**
+ * Sin borrador: se adopta la carpeta con archivos terminados. Si hay varias, la
+ * del ÚLTIMO archivo terminado (el formulario más reciente). Las otras NO se
+ * borran: si se perdió la respuesta de postEvent, una puede ser de un evento que
+ * sí se creó.
+ */
+export function pickAbandonedFolder(
+  folders: Array<{ folderId: string; finished: Array<{ file: { uploadedAt?: string } }> }>
+): string | null {
+  let best: string | null = null;
+  let bestAt = '';
+  for (const { folderId, finished } of folders) {
+    const last = finished.reduce((max, f) => (f.file.uploadedAt && f.file.uploadedAt > max ? f.file.uploadedAt : max), '');
+    if (best === null || last > bestAt) {
+      best = folderId;
+      bestAt = last;
+    }
+  }
+  return best;
 }
