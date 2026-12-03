@@ -48,3 +48,8 @@ export function contactsForRole<T extends Record<string, any>>(contacts: T[], ro
 export function bandsForRole<T extends Record<string, any>>(bands: T[], role: UserRole | undefined): T[] {
   return (bands || []).map((b) => (Array.isArray(b?.contacts) ? { ...b, contacts: contactsForRole(b.contacts, role) } : b));
 }
+
+/** Respuesta del PUT de un contacto: lo guardado; si no estaba en la colección, lo enviado (como antes, sin 404). */
+export function contactPutResponse(saved: Record<string, any> | null, _id: unknown, sent: Record<string, any>) {
+  return saved ?? { _id, ...sent };
+}

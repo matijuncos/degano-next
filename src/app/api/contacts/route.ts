@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import clientPromise, { DB_NAME } from '@/lib/mongodb';
 import { ObjectId } from 'mongodb';
 import { requireAuth } from '@/lib/requireAuth';
-import { contactsForRole, withoutObfuscatedPhone } from '@/utils/bandPhones';
+import { contactPutResponse, contactsForRole, withoutObfuscatedPhone } from '@/utils/bandPhones';
 import { withAuth, AuthContext } from '@/lib/withAuth';
 
 // Teléfonos de shows: el viewer los recibe ofuscados (misma regla que en los eventos)
@@ -61,8 +61,8 @@ export async function PUT(req: Request) {
     const saved = await db
       .collection('contacts')
       .findOneAndUpdate({ _id: new ObjectId(String(_id)) }, { $set: rest }, { returnDocument: 'after' });
-    if (!saved) return NextResponse.json({ error: 'El contacto no existe' }, { status: 404 });
-    return NextResponse.json(saved);
+    // Un contacto que quedó solo dentro de una banda (no en la colección) no corta el guardado de la banda
+    return NextResponse.json(contactPutResponse(saved, _id, rest));
   } catch (error) {
     console.error('Error PUT /contacts', error);
     return NextResponse.json(

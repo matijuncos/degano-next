@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bandsForRole, contactsForRole, restoreBandPhones, validBandIds, withoutObfuscatedPhone } from './bandPhones';
+import { bandsForRole, contactPutResponse, contactsForRole, restoreBandPhones, validBandIds, withoutObfuscatedPhone } from './bandPhones';
 
 const old = [{ _id: 'b1', contacts: [{ _id: 'c1', name: 'Ana', phone: '351-111' }, { _id: 'c2', name: 'Leo', phone: '351-222' }] }];
 
@@ -61,5 +61,14 @@ describe('bandsForRole / contactsForRole', () => {
   it('admin y manager los ven reales', () => {
     expect(bandsForRole(bands, 'manager')[0].contacts[0].phone).toBe('351-111');
     expect(contactsForRole([{ _id: 'c1', phone: '351-111' }], 'admin')[0].phone).toBe('351-111');
+  });
+});
+
+describe('contactPutResponse', () => {
+  it('devuelve lo guardado (con el teléfono real)', () => {
+    expect(contactPutResponse({ _id: 'c1', name: 'Ana', phone: '351' }, 'c1', { name: 'Ana' })).toEqual({ _id: 'c1', name: 'Ana', phone: '351' });
+  });
+  it('contacto que ya no está en la colección: responde lo enviado como antes (no corta el guardado de la banda)', () => {
+    expect(contactPutResponse(null, 'c1', { name: 'Ana', phone: '351' })).toEqual({ _id: 'c1', name: 'Ana', phone: '351' });
   });
 });
