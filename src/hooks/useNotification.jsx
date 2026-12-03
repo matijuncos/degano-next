@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import { notifications, notificationsStore } from '@mantine/notifications';
-import { notifyMode } from '@/utils/notifyMode';
+import { isErrorNotice, notifyMode } from '@/utils/notifyMode';
 import { IconCheck, IconX } from '@tabler/icons-react';
 
 const useNotification = () => {
@@ -35,7 +35,7 @@ const useNotification = () => {
           withCloseButton: true
         };
 
-        if (type === 'defaultError') {
+        if (isErrorNotice(type)) {
           notificationProps = {
             ...notificationProps,
             title: 'Operación errónea',

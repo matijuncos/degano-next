@@ -3,6 +3,7 @@ import type { NextApiResponse } from 'next';
 import clientPromise, { DB_NAME } from '@/lib/mongodb';
 import { NextResponse } from 'next/server';
 import { withAuth, AuthContext } from '@/lib/withAuth';
+import { sanitizeEventForRole } from '@/lib/sanitizeEvent';
 
 export const PUT = withAuth(async (context: AuthContext, req: Request) => {
   try {
@@ -31,7 +32,9 @@ export const PUT = withAuth(async (context: AuthContext, req: Request) => {
         { $set: { bands: bandsWithIds } },
         { returnDocument: 'after' }
       );
-    return NextResponse.json({ event }, { status: 201 });
+    if (!event) return NextResponse.json({ error: 'El evento no existe' }, { status: 404 });
+    // Mismo recorte por rol que updateEvent: un manager no recibe teléfonos de clientes, precios ni pagos
+    return NextResponse.json({ event: sanitizeEventForRole(event, context.role) }, { status: 201 });
   } catch (error) {
     console.error(error);
     return NextResponse.json(

@@ -4,3 +4,8 @@
 export function notifyMode(current: Array<{ id?: string }>, id: string): 'show' | 'update' {
   return current.some((n) => n.id === id) ? 'update' : 'show';
 }
+
+/** Tipos de notify que son error (rojo, "Operación errónea"). */
+export function isErrorNotice(type: string | undefined): boolean {
+  return type === 'defaultError' || type === 'error';
+}

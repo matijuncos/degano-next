@@ -17,7 +17,7 @@ import {
   IconPencil
 } from '@tabler/icons-react';
 import { Dropzone } from '@mantine/dropzone';
-import { useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { nanoid } from 'nanoid';
 import { useDeganoCtx } from '@/context/DeganoContext';
 import { fileInFolder, renameFile, FileListField } from '@/utils/eventScope';
@@ -136,6 +136,10 @@ export default function FilesHandlerComponent({
   };
   // Al volver a la pestaña con subidas en curso (o archivos elegidos), la sección arranca abierta
   const [showUploadSection, setShowUploadSection] = useState(() => pending.length > 0);
+  // Si el evento llega después (o cambia), y ese tiene subidas, también se abre
+  useEffect(() => {
+    if (uploadStore.get(storeKey).length > 0) setShowUploadSection(true);
+  }, [storeKey]);
   const [loading, setLoading] = useState<LoadingState>({
     fetchingFiles: false,
     uploading: false,

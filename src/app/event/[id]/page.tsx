@@ -2435,10 +2435,6 @@ const EventPageContent = () => {
   const handleBandsChange = async (bands: Band[]) => {
     setLoadingCursor(true);
     notify({ loading: true });
-    const editedEvent = {
-      ...selectedEvent,
-      bands
-    };
     try {
       const response = await fetch('/api/updateBands', {
         method: 'PUT',
@@ -2446,14 +2442,16 @@ const EventPageContent = () => {
         headers: {
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify(editedEvent)
+        // Solo _id + lo que cambia (regla 10)
+        body: JSON.stringify({ _id: selectedEvent?._id, bands })
       });
-      const { event } = await response.json();
-      setSelectedEvent((prev: any) => keepFileLists(event, prev));
-      updateEventInList(event);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.event) throw new Error(data.error || 'No se pudieron guardar las bandas');
+      setSelectedEvent((prev: any) => keepFileLists(data.event, prev));
+      updateEventInList(data.event);
       notify();
     } catch (err) {
-      notify({ type: 'defaultError' });
+      notify({ type: 'defaultError', message: err instanceof Error ? err.message : undefined });
       console.log(err);
     } finally {
       setLoadingCursor(false);
@@ -2813,12 +2811,6 @@ const EventPageContent = () => {
             notify({ loading: true });
             try {
               const updatedEvent = { ...selectedEvent, ...updates };
-
-              console.log('Guardando música:', {
-                eventId: selectedEvent._id,
-                updates: updates
-              });
-
               const response = await fetch(
                 `/api/updateEvent?id=${Date.now()}`,
                 {
@@ -2831,42 +2823,17 @@ const EventPageContent = () => {
                   body: JSON.stringify({ _id: selectedEvent._id, ...updates })
                 }
               );
-
-              if (!response.ok) {
-                const errorData = await response.json();
-                console.error('Error response:', errorData);
-                throw new Error('Error al guardar los datos de música');
-              }
-
-              const result = await response.json();
-              console.log('Resultado del guardado:', result);
-
-              // Refetch el evento para asegurar que tenemos los datos más recientes
-              const refetchResponse = await fetch(
-                `/api/getEvent?id=${selectedEvent._id}`,
-                {
-                  cache: 'no-store',
-                  headers: {
-                    'Cache-Control': 'no-cache',
-                    Pragma: 'no-cache'
-                  }
-                }
-              );
-
-              if (refetchResponse.ok) {
-                const { event } = await refetchResponse.json();
-                setSelectedEvent((prev: any) => keepFileLists(event, prev));
-                updateEventInList(event);
-              } else {
-                // Si falla el refetch, usar los datos locales
-                setSelectedEvent((prev: any) => keepFileLists(updatedEvent, prev));
-                updateEventInList(updatedEvent);
-              }
+              const data = await response.json().catch(() => ({}));
+              if (!response.ok) throw new Error(data.error || 'Error al guardar los datos de música');
+              // updateEvent ya devuelve el evento completo: sin pedirlo de nuevo
+              const saved = data.event || updatedEvent;
+              setSelectedEvent((prev: any) => keepFileLists(saved, prev));
+              updateEventInList(saved);
 
               notify({ message: 'Campos de música guardados exitosamente' });
             } catch (error) {
               console.error('Error saving music:', error);
-              notify({ type: 'defaultError' });
+              notify({ type: 'defaultError', message: error instanceof Error ? error.message : undefined });
             } finally {
               setLoadingCursor(false);
             }
