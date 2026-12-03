@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import clientPromise, { DB_NAME } from '@/lib/mongodb';
 import { ObjectId } from 'mongodb';
 import { withAuth, withAdminAuth, AuthContext } from '@/lib/withAuth';
-import { restoreBandPhones } from '@/utils/bandPhones';
+import { bandsForRole, restoreBandPhones } from '@/utils/bandPhones';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,7 +13,8 @@ export const GET = withAuth(async (context: AuthContext) => {
     const client = await clientPromise;
     const db = client.db(DB_NAME);
     const bands = await db.collection('bands').find().toArray();
-    return NextResponse.json(bands);
+    // Teléfonos de shows: el viewer los recibe ofuscados (misma regla que en los eventos)
+    return NextResponse.json(bandsForRole(bands, context.role));
   } catch (error) {
     console.error('Error GET bands:', error);
     return NextResponse.json(
@@ -43,7 +44,7 @@ export const POST = withAdminAuth(async (context: AuthContext, req: Request) => 
 export const PUT = withAuth(async (context: AuthContext, req: Request) => {
   try {
     const body = await req.json();
-    if (!body._id) {
+    if (!body._id || !ObjectId.isValid(String(body._id))) {
       return NextResponse.json({ error: 'Missing _id' }, { status: 400 });
     }
 

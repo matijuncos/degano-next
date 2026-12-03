@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { restoreBandPhones, validBandIds, withoutObfuscatedPhone } from './bandPhones';
+import { bandsForRole, contactsForRole, restoreBandPhones, validBandIds, withoutObfuscatedPhone } from './bandPhones';
 
 const old = [{ _id: 'b1', contacts: [{ _id: 'c1', name: 'Ana', phone: '351-111' }, { _id: 'c2', name: 'Leo', phone: '351-222' }] }];
 
@@ -49,5 +49,17 @@ describe('withoutObfuscatedPhone', () => {
   it("un contacto con teléfono '****' no pisa el guardado: se saca el campo del update", () => {
     expect(withoutObfuscatedPhone({ name: 'Ana', phone: '****' })).toEqual({ name: 'Ana' });
     expect(withoutObfuscatedPhone({ name: 'Ana', phone: '351-1' })).toEqual({ name: 'Ana', phone: '351-1' });
+  });
+});
+
+describe('bandsForRole / contactsForRole', () => {
+  const bands = [{ _id: 'b1', name: 'Banda', contacts: [{ _id: 'c1', name: 'Ana', phone: '351-111' }] }];
+  it('viewer recibe los teléfonos de shows ofuscados (antes los GET los mandaban reales)', () => {
+    expect(bandsForRole(bands, 'viewer')[0].contacts[0].phone).toBe('****');
+    expect(contactsForRole([{ _id: 'c1', phone: '351-111' }], 'viewer')[0].phone).toBe('****');
+  });
+  it('admin y manager los ven reales', () => {
+    expect(bandsForRole(bands, 'manager')[0].contacts[0].phone).toBe('351-111');
+    expect(contactsForRole([{ _id: 'c1', phone: '351-111' }], 'admin')[0].phone).toBe('351-111');
   });
 });

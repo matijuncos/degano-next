@@ -2,16 +2,16 @@ import { NextResponse } from 'next/server';
 import clientPromise, { DB_NAME } from '@/lib/mongodb';
 import { ObjectId } from 'mongodb';
 import { requireAuth } from '@/lib/requireAuth';
-import { withoutObfuscatedPhone } from '@/utils/bandPhones';
+import { contactsForRole, withoutObfuscatedPhone } from '@/utils/bandPhones';
+import { withAuth, AuthContext } from '@/lib/withAuth';
 
-export async function GET() {
-  const unauth = await requireAuth();
-  if (unauth) return unauth;
+// Teléfonos de shows: el viewer los recibe ofuscados (misma regla que en los eventos)
+export const GET = withAuth(async (context: AuthContext) => {
   try {
     const client = await clientPromise;
     const db = client.db(DB_NAME);
     const contacts = await db.collection('contacts').find().toArray();
-    return NextResponse.json(contacts);
+    return NextResponse.json(contactsForRole(contacts, context.role));
   } catch (error) {
     console.error('Error GET /contacts', error);
     return NextResponse.json(
@@ -19,7 +19,7 @@ export async function GET() {
       { status: 500 }
     );
   }
-}
+});
 
 export async function POST(req: Request) {
   const unauth = await requireAuth(['admin', 'manager']);
@@ -54,12 +54,15 @@ export async function PUT(req: Request) {
     const client = await clientPromise;
     const db = client.db(DB_NAME);
     const { _id, ...body2 } = body;
+    if (!ObjectId.isValid(String(_id))) return NextResponse.json({ error: 'Contacto no válido' }, { status: 400 });
     // '****' es solo para mostrar: nunca pisa el teléfono real
     const rest = withoutObfuscatedPhone(body2);
-    await db
+    // Se devuelve lo GUARDADO (con el teléfono real): quien lo usa para armar la banda no lo pierde
+    const saved = await db
       .collection('contacts')
-      .updateOne({ _id: new ObjectId(String(_id)) }, { $set: rest });
-    return NextResponse.json({ _id, ...rest });
+      .findOneAndUpdate({ _id: new ObjectId(String(_id)) }, { $set: rest }, { returnDocument: 'after' });
+    if (!saved) return NextResponse.json({ error: 'El contacto no existe' }, { status: 404 });
+    return NextResponse.json(saved);
   } catch (error) {
     console.error('Error PUT /contacts', error);
     return NextResponse.json(

@@ -1,5 +1,7 @@
 // Bandas de un evento (/api/updateBands). Lógica pura, testeada.
 import { ObjectId } from 'mongodb';
+import { obfuscatePhone } from './roleUtils';
+import type { UserRole } from '@/types/auth';
 
 const isObfuscated = (v: unknown) => typeof v === 'string' && /^\*+$/.test(v.trim());
 
@@ -35,4 +37,14 @@ export function withoutObfuscatedPhone<T extends Record<string, any>>(update: T)
   if (!isObfuscated(update.phone)) return update;
   const { phone: _p, ...rest } = update;
   return rest as T;
+}
+
+/** Contactos de shows para un rol: el viewer los recibe ofuscados (como en los eventos). */
+export function contactsForRole<T extends Record<string, any>>(contacts: T[], role: UserRole | undefined): T[] {
+  return (contacts || []).map((c) => (c?.phone ? { ...c, phone: obfuscatePhone(c.phone, role, 'show') } : c));
+}
+
+/** Bandas para un rol: teléfonos de sus contactos según canViewShowPhones. */
+export function bandsForRole<T extends Record<string, any>>(bands: T[], role: UserRole | undefined): T[] {
+  return (bands || []).map((b) => (Array.isArray(b?.contacts) ? { ...b, contacts: contactsForRole(b.contacts, role) } : b));
 }
