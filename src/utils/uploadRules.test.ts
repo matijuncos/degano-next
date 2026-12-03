@@ -20,6 +20,10 @@ describe('resolveFileType', () => {
     expect(resolveFileType('x.zzz', '')).toBe('');
     expect(resolveFileType('sinextension', '')).toBe('');
   });
+  it('tipo genérico (binario) → se deduce por la extensión', () => {
+    expect(resolveFileType('set.flac', 'application/octet-stream')).toBe('audio/flac');
+    expect(validateUpload({ name: 'set.wav', size: 10, type: 'application/octet-stream' })).toBeNull();
+  });
   it('respeta el tipo que manda el navegador', () => {
     expect(resolveFileType('a.wav', 'audio/x-wav')).toBe('audio/x-wav');
   });

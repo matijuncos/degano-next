@@ -10,6 +10,7 @@ import {
   AbortMultipartUploadCommand,
   CompleteMultipartUploadCommand,
   CreateMultipartUploadCommand,
+  HeadObjectCommand,
   ListPartsCommand,
   UploadPartCommand
 } from '@aws-sdk/client-s3';
@@ -89,9 +90,19 @@ export async function POST(req: NextRequest) {
     }
 
     try {
-      const listed = await s3.send(
-        new ListPartsCommand({ Bucket: EVENTS_BUCKET, Key: key, UploadId: uploadId, MaxParts: 1000 })
-      );
+      let listed;
+      try {
+        listed = await s3.send(
+          new ListPartsCommand({ Bucket: EVENTS_BUCKET, Key: key, UploadId: uploadId, MaxParts: 1000 })
+        );
+      } catch (err: any) {
+        // Reintento de un cierre que SÍ había funcionado (se perdió la respuesta):
+        // la subida ya no existe pero el archivo sí
+        if (err?.name !== 'NoSuchUpload') throw err;
+        const head = await s3.send(new HeadObjectCommand({ Bucket: EVENTS_BUCKET, Key: key })).catch(() => null);
+        if (head) return NextResponse.json({ url: publicS3Url(EVENTS_BUCKET, key) });
+        return bad('La subida ya no existe. Volvé a subir el archivo.');
+      }
       const parts = (listed.Parts || [])
         .filter((p) => p.PartNumber && p.ETag)
         .sort((a, b) => a.PartNumber! - b.PartNumber!);

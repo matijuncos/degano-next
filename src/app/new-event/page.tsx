@@ -30,7 +30,9 @@ import { draftAgeLabel, hasDraftContent } from '@/utils/eventDraft';
 import { useConfirm } from '@/components/ConfirmModal/useConfirm';
 import EventKindChooser from '@/components/EventKindChooser/EventKindChooser';
 import RentalBadge from '@/components/EventKindChooser/RentalBadge';
-import { fileInFolder, withFileList } from '@/utils/eventScope';
+import { fileInFolder, withFileList, type FileListField } from '@/utils/eventScope';
+import { overlayFileLists } from '@/utils/eventFileAppend';
+import { uploadStore } from '@/utils/uploadStore';
 import {
   EventKind,
   canChangeKind,
@@ -103,15 +105,34 @@ const NewEventPage = () => {
     [draft.schedule]
   );
 
+  // Listas de archivos (Archivos y Música): las maneja ESTA página, no cada
+  // pestaña. Una subida larga termina cuando ya se cambió de pestaña, y cada
+  // pestaña guarda su propia copia del evento (vieja): se aplican siempre encima.
+  const fileListsRef = useRef<Partial<Record<FileListField, unknown[]>>>({});
+  const withLists = useCallback((data: EventModel) => overlayFileLists(data, fileListsRef.current), []);
+
   const updateEvent = useCallback((data: EventModel) => {
-    setEvent(data);
-  }, []);
+    setEvent(withLists(data));
+  }, [withLists]);
 
   // Callback para que los formularios actualicen la ref (sin causar re-render)
   const onFormDataChange = useCallback(
-    (data: EventModel) => {
+    (formData: EventModel) => {
+      const data = withLists(formData);
       currentFormDataRef.current = data;
       saveDraft(data, formStateRef.current);
+    },
+    [saveDraft, withLists]
+  );
+
+  // Un archivo subido / borrado / renombrado (aunque se esté en otra pestaña)
+  const onFileListChange = useCallback(
+    (field: FileListField, list: unknown[], folderId?: string) => {
+      fileListsRef.current = { ...fileListsRef.current, [field]: list };
+      const next = withFileList(currentFormDataRef.current, field, list, folderId);
+      currentFormDataRef.current = next;
+      setEvent(next);
+      saveDraft(next, formStateRef.current);
     },
     [saveDraft]
   );
@@ -121,6 +142,7 @@ const NewEventPage = () => {
     if (!user?.sub || draftReady) return;
     const saved = draft.load();
     if (saved) {
+      fileListsRef.current = {};
       setEvent(saved.event);
       currentFormDataRef.current = saved.event;
       // Borrador viejo sin tipo = evento
@@ -153,6 +175,7 @@ const NewEventPage = () => {
     if (!ok) return;
     draft.clear();
     const fresh: EventModel = { ...INITIAL_EVENT_STATE, folderId: `evt-${nanoid()}` };
+    fileListsRef.current = {};
     currentFormDataRef.current = fresh;
     pristineRef.current = fresh;
     dirtyRef.current = false;
@@ -231,12 +254,12 @@ const NewEventPage = () => {
   // salta a la siguiente que exista
   const onNextTab = (tab: number, data: EventModel) => {
     setFormState(resolveTab(tab, formStateRef.current, kind));
-    setEvent(data);
+    setEvent(withLists(data));
     setValidate(false); // Resetear validación al cambiar de pestaña
   };
   const onBackTab = (tab: number, data: EventModel) => {
     setFormState(resolveTab(tab, formStateRef.current, kind));
-    setEvent(data);
+    setEvent(withLists(data));
     setValidate(false); // Resetear validación al cambiar de pestaña
   };
 
@@ -289,6 +312,7 @@ const NewEventPage = () => {
         if (failed.length) {
           // No se cambia el tipo: quedan los archivos que no se pudieron borrar
           const kept: EventModel = { ...data, files: remaining, musicFiles: remainingMusic };
+          fileListsRef.current = { files: remaining, musicFiles: remainingMusic };
           currentFormDataRef.current = kept;
           setEvent(kept);
           onFormDataChange(kept);
@@ -299,6 +323,7 @@ const NewEventPage = () => {
           return;
         }
         base = { ...data, files: remaining, musicFiles: remainingMusic };
+        fileListsRef.current = { files: remaining, musicFiles: remainingMusic };
       }
     }
     const updated: EventModel = withKind(base, next);
@@ -313,7 +338,13 @@ const NewEventPage = () => {
     onFormDataChange(updated);
   };
 
-  const saveEvent = async (formEvent: EventModel) => {
+  const saveEvent = async (pageEvent: EventModel) => {
+    // Archivos subiendo: si se crea ahora, quedarían afuera del evento
+    if (uploadStore.anyActive()) {
+      notify({ type: 'defaultError', message: 'Esperá a que terminen de subir los archivos antes de finalizar.' });
+      return;
+    }
+    const formEvent = withLists(pageEvent);
     // El tipo lo fija esta página; un alquiler no manda Show/Música/Timing/Archivos
     const newEvent: EventModel =
       kind === 'alquiler'
@@ -461,6 +492,7 @@ const NewEventPage = () => {
             event={event}
             updateEvent={updateEvent}
             onFormDataChange={onFormDataChange}
+            onFileListChange={onFileListChange}
           />
         );
       case EVENT_TABS.TIMING:
@@ -513,15 +545,7 @@ const NewEventPage = () => {
                 carpeta y quedan en el formulario (y en el borrador). */}
             <FilesHandlerComponent
               event={event}
-              onEventUpdated={(ev) =>
-                // Solo la lista de archivos sobre el formulario MÁS NUEVO: una
-                // subida larga termina después de que editaron otras pestañas
-                setEvent((prev) => {
-                  const next = withFileList(prev, 'files', ev.files || [], ev.folderId);
-                  onFormDataChange(next);
-                  return next;
-                })
-              }
+              onEventUpdated={(ev) => onFileListChange('files', ev.files || [], ev.folderId)}
             />
             <div
               style={{

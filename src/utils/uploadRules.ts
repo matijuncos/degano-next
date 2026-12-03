@@ -64,7 +64,8 @@ const TYPE_BY_EXTENSION: Record<string, string> = {
 
 /** Tipo del archivo: el que informa el navegador o, si viene vacío, el de la extensión ('' si no se sabe). */
 export function resolveFileType(name: string, type: string): string {
-  if (type) return type;
+  // Tipo genérico (algunos sistemas mandan esto para .wav/.flac/.mkv): por extensión
+  if (type && type !== 'application/octet-stream') return type;
   const ext = /\.([a-z0-9]+)$/i.exec(name || '')?.[1]?.toLowerCase();
   return (ext && TYPE_BY_EXTENSION[ext]) || '';
 }

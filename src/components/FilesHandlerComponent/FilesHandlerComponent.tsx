@@ -17,13 +17,14 @@ import {
   IconPencil
 } from '@tabler/icons-react';
 import { Dropzone } from '@mantine/dropzone';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
 import { nanoid } from 'nanoid';
 import { useDeganoCtx } from '@/context/DeganoContext';
 import { listUpdateBody, fileInFolder, renameFile, withFileList, FileListField } from '@/utils/eventScope';
 import { MAX_FILE_BYTES, uploadErrorMessage, validateUpload, type UploadErrorReason } from '@/utils/uploadRules';
 import { processSequentially } from '@/utils/uploadQueue';
 import { jsonApi, uploadFile, UploadFailure, xhrPut } from '@/utils/uploadFile';
+import { ensureUnloadGuard, uploadStore, type PendingUpload } from '@/utils/uploadStore';
 import { openS3File } from '@/utils/s3Utils';
 import useNotification from '@/hooks/useNotification';
 import { usePermissions } from '@/hooks/usePermissions';
@@ -35,16 +36,14 @@ interface EventFile {
   uploadedAt: string;
 }
 
-interface PendingUpload {
-  id: string;
-  file: File;
-  status: 'pending' | 'uploading' | 'retrying' | 'done' | 'error';
-  loaded: number;
-  message?: string;
-}
-
 const MB = 1024 ** 2;
 const formatMB = (bytes: number) => `${(bytes / MB).toFixed(bytes < 10 * MB ? 1 : 0)} MB`;
+
+// Tandas de subida en curso por lista (evento|campo). Fuera de React: la subida
+// sigue aunque se cambie de pestaña, y al volver no se puede largar otra encima.
+const runningKeys = new Set<string>();
+const controllers = new Map<string, AbortController>();
+const lastProgress = new Map<string, number>();
 
 interface LoadingState {
   fetchingFiles: boolean;
@@ -82,54 +81,25 @@ export default function FilesHandlerComponent({
   const selectedEvent = event !== undefined ? event : ctx.selectedEvent;
   const setSelectedEvent = onEventUpdated ?? ctx.setSelectedEvent;
   const notify = useNotification();
-  // Archivos elegidos para subir, con su estado y progreso
-  const [pending, setPending] = useState<PendingUpload[]>([]);
-  // Siempre la última versión del evento y del setter: una subida larga termina
-  // varios renders después y no tiene que usar una copia vieja
+  // Archivos elegidos para subir, con su estado y progreso. Viven en
+  // `uploadStore` (fuera del componente): siguen y se ven al volver a la pestaña
+  const storeKey = `${selectedEvent?._id || selectedEvent?.folderId || 'sin-evento'}|${field}`;
+  const pending = useSyncExternalStore(
+    uploadStore.subscribe,
+    () => uploadStore.get(storeKey),
+    () => uploadStore.get(storeKey)
+  );
+  const uploading = pending.some((p) => p.status === 'uploading' || p.status === 'retrying');
+  // Siempre la última versión del evento: una subida larga termina varios
+  // renders después y no tiene que usar una copia vieja
   const eventRef = useRef(selectedEvent);
   eventRef.current = selectedEvent;
-  const setSelectedEventRef = useRef(setSelectedEvent);
-  setSelectedEventRef.current = setSelectedEvent;
-  const uploadingRef = useRef(false);
-  const controllersRef = useRef(new Map<string, AbortController>());
-  const lastProgressRef = useRef(new Map<string, number>());
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
   const [showUploadSection, setShowUploadSection] = useState(false);
   const [loading, setLoading] = useState<LoadingState>({
     fetchingFiles: false,
     uploading: false,
     deletingFile: null
   });
-
-  const updatePending = (id: string, patch: Partial<PendingUpload>) => {
-    if (!mountedRef.current) return;
-    setPending((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
-  };
-  // Progreso: como mucho cada 200 ms por archivo (XHR avisa muy seguido y cada
-  // aviso re-renderiza la lista)
-  const reportProgress = (id: string, loaded: number, total: number) => {
-    const now = Date.now();
-    if (loaded < total && now - (lastProgressRef.current.get(id) || 0) < 200) return;
-    lastProgressRef.current.set(id, now);
-    updatePending(id, { loaded, status: 'uploading' });
-  };
-
-  // Aviso al cerrar la pestaña mientras sube (en la app, cambiar de pestaña no corta la subida)
-  useEffect(() => {
-    if (!loading.uploading) return;
-    const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [loading.uploading]);
 
   const addFiles = (dropped: File[]) => {
     const rejected: string[] = [];
@@ -140,12 +110,13 @@ export default function FilesHandlerComponent({
       else accepted.push({ id: nanoid(), file, status: 'pending', loaded: 0 });
     }
     if (rejected.length) notify({ type: 'defaultError', message: rejected.join(' ') });
-    if (accepted.length) setPending((prev) => [...prev, ...accepted]);
+    if (accepted.length) uploadStore.add(storeKey, accepted);
   };
 
+  // Quitar: si está subiendo se cancela; si todavía no empezó, ya no se sube
   const removePending = (id: string) => {
-    controllersRef.current.get(id)?.abort();
-    setPending((prev) => prev.filter((p) => p.id !== id));
+    controllers.get(id)?.abort();
+    uploadStore.remove(storeKey, id);
   };
 
   // Archivos de esta lista (guardados en MongoDB)
@@ -179,55 +150,93 @@ export default function FilesHandlerComponent({
 
   // Sube los pendientes de a uno (cada archivo en partes si es grande) y GUARDA
   // cada archivo en el evento apenas termina: si falla uno, los anteriores ya
-  // quedaron y los siguientes se suben igual.
+  // quedaron y los siguientes se suben igual. Todo lo que usa la tanda se toma
+  // al tocar "Subir" (evento, carpeta, a dónde se guarda): si después se cambia
+  // de pestaña o de evento, la tanda sigue guardando en ESE evento.
   const handleUploadClick = async () => {
+    const key = storeKey;
     const toUpload = pending.filter((p) => p.status === 'pending' || p.status === 'error');
     const ev = eventRef.current;
-    if (toUpload.length === 0 || !ev || uploadingRef.current) return;
-    const persisted = !!ev._id;
+    if (toUpload.length === 0 || !ev || runningKeys.has(key)) return;
+    const eventId: string | null = ev._id ? String(ev._id) : null;
     // Sin crear todavía: solo a la carpeta propia del formulario (nunca otra)
-    if (!persisted && !ev.folderId) return;
+    if (!eventId && !ev.folderId) return;
 
     // folderId único para los archivos de este evento. Si el evento ya tiene
-    // uno se reutiliza; si no (eventos viejos), se genera y se persiste con el
-    // evento para que quede estable.
+    // uno se reutiliza; si no (eventos viejos), se genera y el servidor lo
+    // guarda con el primer archivo.
     const folderId: string = ev.folderId || `evt-${nanoid()}`;
     const folder = subfolder ? `${folderId}/${subfolder}` : folderId;
-    // Lista que se va guardando (parte de la última versión del evento)
-    let list: EventFile[] = [...(ev[field] || [])];
+    // Evento sin crear: la lista se arma acá y se le pasa al formulario
+    let draftList: EventFile[] = [...(ev[field] || [])];
+    const notifyForm = onEventUpdated;
+    const setCtxEvent = ctx.setSelectedEvent;
 
-    uploadingRef.current = true;
-    setLoading((prev) => ({ ...prev, uploading: true }));
+    // Guarda UN archivo terminado
+    const persist = async (saved: EventFile, fileName: string) => {
+      if (!eventId) {
+        draftList = [...draftList, saved];
+        // El formulario agrega SOLO esta lista sobre su versión más nueva
+        notifyForm?.(withFileList(eventRef.current ?? ev, field, draftList, folderId));
+        return;
+      }
+      // Evento creado: el servidor lo agrega ($push) sin pisar otros cambios
+      let res: Response;
+      try {
+        res = await fetch('/api/eventFiles', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ _id: eventId, field, file: saved, folderId })
+        });
+      } catch {
+        throw new UploadFailure('save', fileName, 'sin conexión');
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new UploadFailure('save', fileName, data?.error);
+      // Actualiza el evento abierto solo si sigue siendo ESTE (puede ser otro)
+      setCtxEvent((prev: any) =>
+        prev && String(prev._id) === eventId
+          ? { ...prev, [field]: data.list, ...(data.folderId ? { folderId: data.folderId } : {}) }
+          : prev
+      );
+    };
 
+    runningKeys.add(key);
+    ensureUnloadGuard();
     const results = await processSequentially(toUpload, async (p) => {
+      // Lo quitaron mientras esperaba su turno
+      if (!uploadStore.has(key, p.id)) throw new UploadFailure('aborted', p.file.name);
       const ctrl = new AbortController();
-      controllersRef.current.set(p.id, ctrl);
-      updatePending(p.id, { status: 'uploading', loaded: 0, message: undefined });
+      controllers.set(p.id, ctrl);
+      uploadStore.update(key, p.id, { status: 'uploading', loaded: 0, message: undefined });
       try {
         const saved = await uploadFile(p.file, folder, {
           api: jsonApi,
           put: xhrPut,
           signal: ctrl.signal,
-          onProgress: (loaded, total) => reportProgress(p.id, loaded, total),
-          onRetry: () => updatePending(p.id, { status: 'retrying' })
+          // Progreso: como mucho cada 200 ms por archivo (XHR avisa muy seguido)
+          onProgress: (loaded, total) => {
+            const now = Date.now();
+            if (loaded < total && now - (lastProgress.get(p.id) || 0) < 200) return;
+            lastProgress.set(p.id, now);
+            uploadStore.update(key, p.id, { loaded, status: 'uploading' });
+          },
+          onRetry: () => uploadStore.update(key, p.id, { status: 'retrying' })
         });
-        const next = [...list, saved];
-        await persistList(next, folderId, p.file.name);
-        list = next;
-        updatePending(p.id, { status: 'done', loaded: p.file.size });
+        await persist(saved, p.file.name);
+        uploadStore.update(key, p.id, { status: 'done', loaded: p.file.size });
       } catch (error) {
         const message = error instanceof Error ? error.message : uploadErrorMessage('server', p.file.name);
-        updatePending(p.id, { status: 'error', message });
+        uploadStore.update(key, p.id, { status: 'error', message });
         throw error;
       } finally {
-        controllersRef.current.delete(p.id);
+        controllers.delete(p.id);
+        lastProgress.delete(p.id);
       }
     });
+    runningKeys.delete(key);
+    uploadStore.removeWhere(key, (p) => p.status === 'done');
 
-    uploadingRef.current = false;
-    if (!mountedRef.current) return;
-    setLoading((prev) => ({ ...prev, uploading: false }));
-    setPending((prev) => prev.filter((p) => p.status !== 'done'));
     const ok = results.filter((r) => r.ok).length;
     const failed = results.filter((r) => !r.ok && (r.error as any)?.reason !== 'aborted').length;
     if (failed) {
@@ -242,35 +251,10 @@ export default function FilesHandlerComponent({
     } else if (ok) {
       notify({
         message: `${ok === 1 ? 'Archivo subido' : `${ok} archivos subidos`}${
-          persisted ? '' : '. Se guardan con el evento al finalizar.'
+          eventId ? '' : '. Se guardan con el evento al finalizar.'
         }`
       });
     }
-  };
-
-  // Guarda la lista en el evento (solo esa lista: cuerpo parcial) o, si el
-  // evento no está creado, en el formulario (el padre agrega solo la lista).
-  const persistList = async (next: EventFile[], folderId: string, fileName: string) => {
-    const ev = eventRef.current;
-    if (!ev?._id) {
-      setSelectedEventRef.current(withFileList(ev, field, next, folderId));
-      return;
-    }
-    let res: Response;
-    try {
-      res = await fetch('/api/updateEvent', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(listUpdateBody(ev._id, field, next, folderId))
-      });
-    } catch {
-      throw new UploadFailure('save', fileName, 'sin conexión');
-    }
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new UploadFailure('save', fileName, data?.error);
-    // Si ya se fue de la pantalla, no tocar el evento abierto (puede ser otro);
-    // lo guardado queda en la base y se relee al abrir el evento
-    if (mountedRef.current) setSelectedEventRef.current(data.event || withFileList(ev, field, next, folderId));
   };
 
   const handleDeleteFile = async (fileUrl: string, fileName: string) => {
@@ -523,15 +507,15 @@ export default function FilesHandlerComponent({
                 </Flex>
               )}
               <Button
-                disabled={loading.uploading || !pending.some((p) => p.status === 'pending' || p.status === 'error')}
+                disabled={uploading || !pending.some((p) => p.status === 'pending' || p.status === 'error')}
                 mt='18px'
                 w='100%'
                 onClick={handleUploadClick}
                 leftSection={
-                  loading.uploading && <Loader size='sm' color='white' />
+                  uploading && <Loader size='sm' color='white' />
                 }
               >
-                {loading.uploading ? 'Subiendo...' : 'Subir Archivos'}
+                {uploading ? 'Subiendo...' : 'Subir Archivos'}
               </Button>
               <Box py='24px'>
                 <hr />

@@ -1,0 +1,71 @@
+// Subidas en curso, FUERA de React: siguen y se ven aunque el componente se
+// desmonte (cambiar de pestaña en la página del evento o en Nuevo evento) y
+// vuelven a verse al volver. Clave = `<evento>|<lista>`. Testeado en
+// uploadStore.test.ts.
+
+export interface PendingUpload {
+  id: string;
+  file: File;
+  status: 'pending' | 'uploading' | 'retrying' | 'done' | 'error';
+  loaded: number;
+  message?: string;
+}
+
+const EMPTY: PendingUpload[] = [];
+
+export function createUploadStore() {
+  const state = new Map<string, PendingUpload[]>();
+  const listeners = new Set<() => void>();
+  const emit = () => listeners.forEach((fn) => fn());
+  const set = (key: string, list: PendingUpload[]) => {
+    if (list.length) state.set(key, list);
+    else state.delete(key);
+    emit();
+  };
+
+  return {
+    get: (key: string): PendingUpload[] => state.get(key) ?? EMPTY,
+    has: (key: string, id: string) => (state.get(key) ?? EMPTY).some((p) => p.id === id),
+    add(key: string, items: PendingUpload[]) {
+      set(key, [...(state.get(key) ?? EMPTY), ...items]);
+    },
+    update(key: string, id: string, patch: Partial<PendingUpload>) {
+      const list = state.get(key);
+      if (!list?.some((p) => p.id === id)) return;
+      set(key, list.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+    },
+    remove(key: string, id: string) {
+      set(key, (state.get(key) ?? EMPTY).filter((p) => p.id !== id));
+    },
+    removeWhere(key: string, pred: (p: PendingUpload) => boolean) {
+      set(key, (state.get(key) ?? EMPTY).filter((p) => !pred(p)));
+    },
+    anyActive(): boolean {
+      for (const list of state.values()) {
+        if (list.some((p) => p.status === 'uploading' || p.status === 'retrying')) return true;
+      }
+      return false;
+    },
+    subscribe(fn: () => void) {
+      listeners.add(fn);
+      return () => {
+        listeners.delete(fn);
+      };
+    }
+  };
+}
+
+/** El de la app (uno por pestaña del navegador). */
+export const uploadStore = createUploadStore();
+
+let unloadGuard = false;
+/** Aviso al cerrar la pestaña mientras haya subidas: vive con la página, no con el componente. */
+export function ensureUnloadGuard() {
+  if (unloadGuard || typeof window === 'undefined') return;
+  unloadGuard = true;
+  window.addEventListener('beforeunload', (e) => {
+    if (!uploadStore.anyActive()) return;
+    e.preventDefault();
+    e.returnValue = '';
+  });
+}

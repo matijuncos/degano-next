@@ -144,11 +144,11 @@ export async function uploadFile(
         );
       }, retry)
     );
-    const { url } = await api.post('/api/uploadMultipart', {
-      action: 'complete',
-      key: started.key,
-      uploadId: started.uploadId
-    });
+    // El cierre también se reintenta (un 500 de arranque en frío no tira 1 GB subido)
+    const { url } = await withRetry(
+      () => api.post('/api/uploadMultipart', { action: 'complete', key: started.key, uploadId: started.uploadId }),
+      retry
+    );
     return done(url || started.url, started.fileType || fileType);
   } catch (err) {
     // Cancelar en S3 para no dejar partes cobrando (sin esperar: el motivo importa más)
@@ -173,7 +173,12 @@ export const xhrPut: PutFn = (url, body, contentType, onProgress, signal) =>
       e.name = 'AbortError';
       reject(e);
     };
-    if (signal.aborted) return onAbort();
+    // Abortar antes de send() no dispara eventos: rechazar acá o queda colgado
+    if (signal.aborted) {
+      const e = new Error('abort');
+      e.name = 'AbortError';
+      return reject(e);
+    }
     signal.addEventListener('abort', onAbort, { once: true });
     xhr.onloadend = () => signal.removeEventListener('abort', onAbort);
     xhr.send(body);

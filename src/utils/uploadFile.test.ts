@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { uploadFile, UploadFailure, type PutFn, type UploadApi } from './uploadFile';
+import { uploadFile, UploadFailure, xhrPut, type PutFn, type UploadApi } from './uploadFile';
 import { UploadHttpError } from './uploadQueue';
 
 const MB = 1024 ** 2;
@@ -148,5 +148,46 @@ describe('uploadFile', () => {
     );
     expect(err.reason).toBe('aborted');
     expect(calls.some((c) => c.body.action === 'abort')).toBe(true);
+  });
+});
+
+describe('uploadFile: cierre de la subida en partes', () => {
+  it('si el cierre falla una vez (500), se reintenta y no se cancela', async () => {
+    let completeCalls = 0;
+    const { api, calls } = fakeApi({
+      complete: () => {
+        completeCalls++;
+        if (completeCalls === 1) throw new UploadHttpError(500, 'frío');
+        return { url: 'https://s3/evt-1/x-big.wav' };
+      }
+    });
+    const res = await uploadFile(fakeFile('big.wav', 30 * MB), 'evt-1', deps(api, okPut));
+    expect(res.url).toBe('https://s3/evt-1/x-big.wav');
+    expect(completeCalls).toBe(2);
+    expect(calls.some((c) => c.body.action === 'abort')).toBe(false);
+  });
+});
+
+describe('xhrPut', () => {
+  it('con la señal ya cancelada, rechaza enseguida (no queda colgado)', async () => {
+    class FakeXHR {
+      upload: any = {};
+      open() {}
+      setRequestHeader() {}
+      send() {}
+      abort() {} // como el navegador: abortar antes de send no dispara eventos
+    }
+    vi.stubGlobal('XMLHttpRequest', FakeXHR);
+    const ctrl = new AbortController();
+    ctrl.abort();
+    const result = await Promise.race([
+      xhrPut('https://s3/x', {} as Blob, null, () => {}, ctrl.signal).then(
+        () => 'resolvió',
+        (e) => e.name
+      ),
+      new Promise((r) => setTimeout(() => r('colgado'), 50))
+    ]);
+    vi.unstubAllGlobals();
+    expect(result).toBe('AbortError');
   });
 });

@@ -1,0 +1,71 @@
+// Agregar UN archivo subido a la lista de un evento, en el servidor ($push).
+// Mandar la lista entera desde el navegador pisaba cambios hechos mientras subía
+// (otro archivo borrado, o una lista vieja después de cambiar de pestaña).
+// Lógica pura, testeada en eventFileAppend.test.ts.
+import { isRental } from './eventKind';
+import { isEventFolder } from './uploadRules';
+import type { FileListField } from './eventScope';
+
+export interface AppendedFile {
+  url: string;
+  name: string;
+  mimeType: string;
+  uploadedAt: string;
+}
+
+const FIELDS: FileListField[] = ['files', 'musicFiles'];
+
+export type FileAppendPlan =
+  | { ok: true; field: FileListField; file: AppendedFile; setFolderId?: string; alreadyThere?: true }
+  | { ok: false; error: string };
+
+function asFile(f: any): AppendedFile | null {
+  if (!f || typeof f !== 'object') return null;
+  const { url, name, mimeType, uploadedAt } = f;
+  if ([url, name, mimeType, uploadedAt].some((v) => typeof v !== 'string' || !v)) return null;
+  return { url, name, mimeType, uploadedAt };
+}
+
+/**
+ * Valida el pedido contra el evento guardado: el archivo tiene que estar en la
+ * carpeta del evento en el bucket de eventos (Música, en `<carpeta>/musica/`).
+ */
+export function planFileAppend(
+  body: { field?: unknown; file?: unknown; folderId?: unknown },
+  event: Record<string, any>,
+  bucket = 'degano-events-files'
+): FileAppendPlan {
+  const field = body.field as FileListField;
+  if (!FIELDS.includes(field)) return { ok: false, error: 'Lista de archivos no válida' };
+  if (field === 'musicFiles' && isRental(event)) return { ok: false, error: 'Un alquiler no tiene archivos de Música' };
+  const file = asFile(body.file);
+  if (!file) return { ok: false, error: 'Archivo no válido' };
+
+  const folderId: string = event.folderId || (typeof body.folderId === 'string' ? body.folderId : '');
+  if (!folderId || !isEventFolder(folderId) || folderId.includes('/')) return { ok: false, error: 'Carpeta no válida' };
+
+  let url: URL;
+  try {
+    url = new URL(file.url);
+  } catch {
+    return { ok: false, error: 'Archivo no válido' };
+  }
+  const prefix = field === 'musicFiles' ? `/${folderId}/musica/` : `/${folderId}/`;
+  if (url.protocol !== 'https:' || !url.hostname.startsWith(`${bucket}.s3.`) || !url.pathname.startsWith(prefix)) {
+    return { ok: false, error: 'El archivo no es de este evento' };
+  }
+
+  const setFolderId = event.folderId ? undefined : folderId;
+  const already = Array.isArray(event[field]) && event[field].some((f: any) => f?.url === file.url);
+  return already ? { ok: true, field, file, setFolderId, alreadyThere: true } : { ok: true, field, file, setFolderId };
+}
+
+/**
+ * Nuevo evento: las listas de archivos las maneja el formulario (no cada
+ * pestaña). Se aplican sobre la copia que manda cada pestaña, que puede ser vieja.
+ */
+export function overlayFileLists<T extends object>(data: T, lists: Partial<Record<FileListField, unknown[]>>): T {
+  const keys = Object.keys(lists) as FileListField[];
+  if (!keys.length) return data;
+  return { ...data, ...lists };
+}

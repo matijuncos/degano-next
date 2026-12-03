@@ -47,6 +47,8 @@ const MusicForm = forwardRef<MusicFormRef, {
   onBackTab: Function;
   updateEvent?: Function;
   onFormDataChange?: (data: EventModel) => void;
+  /** Nuevo evento: el formulario maneja las listas de archivos (una subida puede terminar en otra pestaña) */
+  onFileListChange?: (field: 'musicFiles', list: unknown[], folderId?: string) => void;
   hideNavigation?: boolean;
   hiddenSections?: string[];
 }>(({
@@ -55,6 +57,7 @@ const MusicForm = forwardRef<MusicFormRef, {
   onBackTab,
   updateEvent,
   onFormDataChange,
+  onFileListChange,
   hideNavigation = false,
   hiddenSections = []
 }, ref) => {
@@ -1328,9 +1331,11 @@ const MusicForm = forwardRef<MusicFormRef, {
             subfolder='musica'
             title='Archivos de música'
             event={musicData}
-            onEventUpdated={(ev: any) =>
-              setMusicData((prev: any) => ({ ...prev, musicFiles: ev.musicFiles, folderId: ev.folderId }))
-            }
+            onEventUpdated={(ev: any) => {
+              setMusicData((prev: any) => ({ ...prev, musicFiles: ev.musicFiles, folderId: ev.folderId }));
+              // Si ya se cambió de pestaña, este formulario no existe más: lo guarda la página
+              onFileListChange?.('musicFiles', ev.musicFiles || [], ev.folderId);
+            }}
           />
         </Box>
       )}
