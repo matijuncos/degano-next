@@ -3,6 +3,7 @@ import type { NextApiResponse } from 'next';
 import clientPromise, { DB_NAME } from '@/lib/mongodb';
 import { NextResponse } from 'next/server';
 import { withAuth, AuthContext } from '@/lib/withAuth';
+import { withoutFileFields } from '@/utils/eventScope';
 import { sanitizeStaffRoleIds } from '@/utils/staffRoles';
 import { createHistoryEntries } from '@/utils/equipmentHistoryUtils';
 import { releaseEquipmentFromEvent } from '@/lib/equipmentRelease';
@@ -57,7 +58,9 @@ export const PUT = withAuth(async (context: AuthContext, req: Request) => {
       markNoticeSeen,
       ...body
     }: { conflictResolutions?: ConflictResolution[]; markNoticeSeen?: string; [k: string]: any } =
-      stripServerOnlyFields(await req.json());
+      // Las listas de archivos y la carpeta cambian solo por /api/eventFiles: una
+      // copia vieja del evento ({...selectedEvent, ...}) no pisa una subida
+      withoutFileFields(stripServerOnlyFields(await req.json()));
     const db = client.db(DB_NAME);
     const eventId = body._id;
     // Una categoría nunca se guarda como equipo (pasaba al tocar una subcategoría

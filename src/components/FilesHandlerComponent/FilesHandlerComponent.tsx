@@ -21,6 +21,7 @@ import { useRef, useState, useSyncExternalStore } from 'react';
 import { nanoid } from 'nanoid';
 import { useDeganoCtx } from '@/context/DeganoContext';
 import { fileInFolder, renameFile, FileListField } from '@/utils/eventScope';
+import { applyFileOp, type FileOp } from '@/utils/eventFileAppend';
 import { MAX_FILE_BYTES, uploadErrorMessage, validateUpload, type UploadErrorReason } from '@/utils/uploadRules';
 import { processSequentially } from '@/utils/uploadQueue';
 import { jsonApi, uploadFile, UploadFailure, xhrPut } from '@/utils/uploadFile';
@@ -44,18 +45,18 @@ const controllers = new Map<string, AbortController>();
 const lastProgress = new Map<string, number>();
 
 // Cambios de la lista de un evento creado, de a UN archivo en el servidor
-// (/api/eventFiles). Cada respuesta trae la lista guardada; se aplica al evento
-// abierto solo si es ESE evento y si es la respuesta más nueva de esa lista
-// (dos cambios seguidos pueden responder en otro orden).
-let opSeq = 0;
-const appliedSeq = new Map<string, number>();
-async function eventFilesRequest(
-  eventId: string,
-  field: FileListField,
-  body: Record<string, unknown>,
-  setCtxEvent: (updater: (prev: any) => any) => void
-): Promise<void> {
-  const seq = ++opSeq;
+// (/api/eventFiles). Al responder se aplica LA MISMA operación a lo que se
+// muestra (no se reemplaza la lista con la respuesta: dos cambios pueden
+// responder en otro orden). Se aplica al evento abierto solo si es ESE evento,
+// y a quien lo muestre (Nuevo evento recién creado) por `onFileOp`.
+type ApplyOp = (eventId: string, field: FileListField, op: FileOp) => void;
+async function eventFilesRequest(eventId: string, field: FileListField, op: FileOp, apply: ApplyOp): Promise<void> {
+  const body =
+    op.op === 'append'
+      ? { action: 'append', file: op.file }
+      : op.op === 'remove'
+        ? { action: 'remove', url: op.url }
+        : { action: 'rename', url: op.url, name: op.name };
   const res = await fetch('/api/eventFiles', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -63,10 +64,7 @@ async function eventFilesRequest(
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data?.error || `Error ${res.status}`);
-  const listKey = `${eventId}|${field}`;
-  if (seq < (appliedSeq.get(listKey) ?? 0)) return;
-  appliedSeq.set(listKey, seq);
-  setCtxEvent((prev: any) => (prev && String(prev._id) === eventId ? { ...prev, [field]: data.list } : prev));
+  apply(eventId, field, op);
 }
 
 /** Borra de S3 un archivo que quedó sin evento (se canceló después de subirlo). */
@@ -96,12 +94,15 @@ interface LoadingState {
 export default function FilesHandlerComponent({
   event,
   onEventUpdated,
+  onFileOp,
   field = 'files',
   subfolder,
   title = 'Archivos del evento'
 }: {
   event?: any;
   onEventUpdated?: (event: any) => void;
+  /** Evento ya creado mostrado fuera de la página del evento (Nuevo evento): recibe cada cambio de archivo */
+  onFileOp?: ApplyOp;
   field?: FileListField;
   subfolder?: string;
   title?: string;
@@ -126,6 +127,13 @@ export default function FilesHandlerComponent({
   // renders después y no tiene que usar una copia vieja
   const eventRef = useRef(selectedEvent);
   eventRef.current = selectedEvent;
+  // Aplica un cambio ya guardado: al evento abierto (si es ese) y a quien lo muestre
+  const applyOp: ApplyOp = (eventId, opField, op) => {
+    (ctx.setSelectedEvent as (u: (prev: any) => any) => void)((prev: any) =>
+      prev && String(prev._id) === eventId ? { ...prev, [opField]: applyFileOp(prev[opField] || [], op) } : prev
+    );
+    onFileOp?.(eventId, opField, op);
+  };
   const [showUploadSection, setShowUploadSection] = useState(false);
   const [loading, setLoading] = useState<LoadingState>({
     fetchingFiles: false,
@@ -195,6 +203,7 @@ export default function FilesHandlerComponent({
     if (!eventId && !ev.folderId) return;
 
     const setCtxEvent = ctx.setSelectedEvent as (updater: (prev: any) => any) => void;
+    const apply = applyOp;
     runningKeys.add(key);
     ensureUnloadGuard();
 
@@ -230,7 +239,7 @@ export default function FilesHandlerComponent({
       }
       // Evento creado: el servidor lo agrega ($push) sin pisar otros cambios
       try {
-        await eventFilesRequest(eventId, field, { action: 'append', file: saved }, setCtxEvent);
+        await eventFilesRequest(eventId, field, { op: 'append', file: saved }, apply);
       } catch (error: any) {
         throw new UploadFailure('save', fileName, error?.message === 'Failed to fetch' ? 'sin conexión' : error?.message);
       }
@@ -323,12 +332,7 @@ export default function FilesHandlerComponent({
 
       // 1. Sacarlo del evento (en el servidor, solo ESE archivo: no pisa una
       // subida en curso). Si esto falla, el archivo NO se borra de S3
-      await eventFilesRequest(
-        String(selectedEvent._id),
-        field,
-        { action: 'remove', url: fileUrl },
-        ctx.setSelectedEvent as (updater: (prev: any) => any) => void
-      ).catch((error) => {
+      await eventFilesRequest(String(selectedEvent._id), field, { op: 'remove', url: fileUrl }, applyOp).catch((error) => {
         throw new Error(error?.message || 'No se pudo quitar el archivo del evento');
       });
 
@@ -361,12 +365,7 @@ export default function FilesHandlerComponent({
     notify({ loading: true });
     setRenaming(true);
     try {
-      await eventFilesRequest(
-        String(selectedEvent._id),
-        field,
-        { action: 'rename', url: fileUrl, name: editName },
-        ctx.setSelectedEvent as (updater: (prev: any) => any) => void
-      );
+      await eventFilesRequest(String(selectedEvent._id), field, { op: 'rename', url: fileUrl, name: editName }, applyOp);
       notify({ message: 'Nombre actualizado' });
     } catch (error: any) {
       notify({ type: 'defaultError', message: error?.message });

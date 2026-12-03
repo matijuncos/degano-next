@@ -27,6 +27,16 @@ export function listUpdateBody(eventId: unknown, field: FileListField, list: unk
 }
 
 /**
+ * updateEvent no toma `files`, `musicFiles` ni `folderId` del cuerpo: los
+ * archivos cambian solo por /api/eventFiles (de a uno, en el servidor). Así una
+ * copia vieja del evento (ej. `{...selectedEvent, ...}`) no pisa una subida.
+ */
+export function withoutFileFields<T extends Record<string, any>>(body: T): Omit<T, 'files' | 'musicFiles' | 'folderId'> {
+  const { files: _f, musicFiles: _m, folderId: _d, ...rest } = body;
+  return rest;
+}
+
+/**
  * Copia de `prev` con SOLO esa lista de archivos (y la carpeta) actualizada. Para
  * subidas largas: al terminar se agrega la lista al formulario MÁS NUEVO, sin
  * pisar lo que se editó mientras subía.

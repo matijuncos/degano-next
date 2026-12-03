@@ -34,7 +34,8 @@ async function abortUpload(key: string, uploadId: string) {
     // la dio por fallida), el archivo quedó en S3 sin ningún evento: se borra
     // (el bucket tiene versionado, se puede recuperar)
     const head = await s3.send(new HeadObjectCommand({ Bucket: EVENTS_BUCKET, Key: key })).catch(() => null);
-    if (!head) return;
+    // Solo un archivo recién cerrado (la subida que se está cancelando), nunca uno viejo
+    if (!head || !head.LastModified || Date.now() - head.LastModified.getTime() > 60 * 60 * 1000) return;
     // Nunca borrar un archivo que algún evento usa
     const url = publicS3Url(EVENTS_BUCKET, key);
     const db = (await clientPromise).db(DB_NAME);

@@ -58,7 +58,7 @@ export const POST = withAuth(async (context: AuthContext, req: Request) => {
         if (Array.isArray(event[field])) await events.updateOne({ _id }, { $pull: { [field]: { url } } as any });
       } else {
         const list: any[] = Array.isArray(event[field]) ? event[field] : [];
-        const renamed = applyFileOp(list, { op: 'rename', url, name: String(body?.name ?? '') });
+        const renamed = applyFileOp(list, { op: 'rename', url, name: String(body?.name ?? '').slice(0, 200) });
         const target = renamed.find((f) => f.url === url);
         if (target) {
           await events.updateOne({ _id, [`${field}.url`]: url }, { $set: { [`${field}.$.name`]: target.name } });

@@ -86,3 +86,17 @@ describe('applyFileOp', () => {
     expect(r[0].name).toBe('final.wav');
   });
 });
+
+describe('applyFileOp: agregar', () => {
+  it('agrega si falta (orden de respuestas no importa)', () => {
+    const list = [file('a')];
+    expect(applyFileOp(list, { op: 'append', file: file('b') }).map((f) => f.url)).toEqual(['a', 'b']);
+    expect(applyFileOp(list, { op: 'append', file: file('a') })).toBe(list);
+  });
+  it('quitar y agregar en cualquier orden dan lo mismo', () => {
+    const list = [file('a'), file('b')];
+    const x = applyFileOp(applyFileOp(list, { op: 'append', file: file('c') }), { op: 'remove', url: 'b' });
+    const y = applyFileOp(applyFileOp(list, { op: 'remove', url: 'b' }), { op: 'append', file: file('c') });
+    expect(x.map((f) => f.url)).toEqual(y.map((f) => f.url));
+  });
+});

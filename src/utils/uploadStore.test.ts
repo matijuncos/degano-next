@@ -106,3 +106,15 @@ describe('terminados por carpeta (Nuevo evento)', () => {
     expect(store.get('evt-2|musicFiles')).toEqual([]);
   });
 });
+
+describe('carpetas abandonadas y filas por carpeta', () => {
+  it('lista las carpetas con terminados sin agregar y las filas de una carpeta', () => {
+    const store = createUploadStore();
+    const f = { url: 'u', name: 'a.wav', mimeType: 'audio/wav', uploadedAt: 'x' };
+    store.recordFinished('evt-old', 'files', f);
+    expect(store.foldersWithFinished()).toEqual(['evt-old']);
+    store.add('evt-1|files', [item('a')]);
+    store.add('evt-1|musicFiles', [item('b')]);
+    expect(store.rowsFor('evt-1').map((p) => p.id).sort()).toEqual(['a', 'b']);
+  });
+});

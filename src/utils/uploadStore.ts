@@ -79,6 +79,10 @@ export function createUploadStore() {
       emit();
     },
     finishedFor: (folderId: string): Finished[] => finished.get(folderId) ?? NO_FINISHED,
+    /** Carpetas con archivos terminados que ninguna página agregó todavía */
+    foldersWithFinished: (): string[] => Array.from(finished.keys()),
+    /** Todas las filas (Archivos y Música) de una carpeta */
+    rowsFor: (folderId: string): PendingUpload[] => keysFor(folderId).flatMap((k) => state.get(k)!),
     consumeFinished(folderId: string, urls: string[]) {
       const rest = (finished.get(folderId) ?? NO_FINISHED).filter((f) => !urls.includes(f.file.url));
       if (rest.length) finished.set(folderId, rest);

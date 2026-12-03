@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { eventForPage, filesUpdateBody, fileInFolder, ownFiles, listUpdateBody, renameFile, withFileList } from './eventScope';
+import { eventForPage, filesUpdateBody, fileInFolder, ownFiles, listUpdateBody, renameFile, withFileList, withoutFileFields } from './eventScope';
 
 describe('eventForPage', () => {
   const ev = { _id: 'abc', type: 'Boda', files: [{ url: 'x' }] };
@@ -74,5 +74,13 @@ describe('withFileList', () => {
     expect(next).toEqual({ a: 1, files: [{ url: 'u' }], folderId: 'evt-1' });
     expect(prev.files).toEqual([]);
     expect(withFileList({ a: 1 }, 'musicFiles', [])).toEqual({ a: 1, musicFiles: [] });
+  });
+});
+
+describe('withoutFileFields', () => {
+  it('updateEvent nunca toma las listas de archivos ni la carpeta del cuerpo', () => {
+    const body = { _id: 'e1', type: 'Boda', files: [], musicFiles: [{ url: 'x' }], folderId: 'evt-1' };
+    expect(withoutFileFields(body)).toEqual({ _id: 'e1', type: 'Boda' });
+    expect(body.files).toEqual([]); // no muta
   });
 });

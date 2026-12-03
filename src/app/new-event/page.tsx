@@ -31,7 +31,7 @@ import { useConfirm } from '@/components/ConfirmModal/useConfirm';
 import EventKindChooser from '@/components/EventKindChooser/EventKindChooser';
 import RentalBadge from '@/components/EventKindChooser/RentalBadge';
 import { fileInFolder, withFileList, type FileListField } from '@/utils/eventScope';
-import { mergeFinishedFiles, overlayFileLists } from '@/utils/eventFileAppend';
+import { applyFileOp, mergeFinishedFiles, overlayFileLists, type FileOp } from '@/utils/eventFileAppend';
 import { uploadStore } from '@/utils/uploadStore';
 import {
   EventKind,
@@ -137,6 +137,17 @@ const NewEventPage = () => {
     [saveDraft]
   );
 
+  // Evento YA creado (sigue en esta página, pestaña Archivos): cada cambio de
+  // archivo guardado en el servidor se aplica acá, solo si es este evento
+  const onFileOp = useCallback(
+    (eventId: string, field: FileListField, op: FileOp) => {
+      const cur = currentFormDataRef.current as any;
+      if (!cur?._id || String(cur._id) !== eventId) return;
+      onFileListChange(field, applyFileOp(cur[field] || [], op));
+    },
+    [onFileListChange]
+  );
+
   // Archivos que terminaron de subirse (registrados por carpeta, fuera de esta
   // página): se AGREGAN al formulario. Funciona aunque se haya cambiado de
   // pestaña o se haya ido y vuelto a Nuevo evento; nunca reemplaza la lista,
@@ -164,8 +175,10 @@ const NewEventPage = () => {
 
   /** Hay archivos subiendo para este evento: no se puede empezar de cero ni cambiar el tipo */
   const blockedByUploads = () => {
-    const folderId = currentFormDataRef.current?.folderId;
-    if (!folderId || !uploadStore.anyActiveFor(folderId)) return false;
+    const cur = currentFormDataRef.current;
+    // Antes de crear las subidas van por carpeta; después de crear, por id del evento
+    const active = [cur?.folderId, cur?._id ? String(cur._id) : null].some((k) => k && uploadStore.anyActiveFor(k));
+    if (!active) return false;
     notify({ type: 'defaultError', message: 'Esperá a que terminen de subir los archivos.' });
     return true;
   };
@@ -186,6 +199,16 @@ const NewEventPage = () => {
       setRestoredAt(saved.savedAt);
       dirtyRef.current = true;
     } else {
+      // Sin borrador, pero con archivos que terminaron de subirse después de
+      // salir de esta página (memoria de esta pestaña del navegador): se toma esa
+      // carpeta para no dejarlos sin evento
+      const abandoned = uploadStore.foldersWithFinished()[0];
+      if (abandoned) {
+        const adopted: EventModel = { ...currentFormDataRef.current, folderId: abandoned };
+        currentFormDataRef.current = adopted;
+        setEvent(adopted);
+        dirtyRef.current = true;
+      }
       setFormState(EVENT_TABS.CLIENT);
     }
     if (needsKindChoice(saved)) setKindPicker('first');
@@ -363,6 +386,20 @@ const NewEventPage = () => {
         fileListsRef.current = { files: remaining, musicFiles: remainingMusic };
       }
     }
+    // Alquiler: no tiene Archivos ni Música. Lo elegido y no subido se descarta
+    // (si algo llegó a S3 sin entrar al formulario, se borra: es de su carpeta)
+    if (next === 'alquiler' && data.folderId) {
+      uploadStore.rowsFor(data.folderId).forEach((row) => {
+        if (row.saved && fileInFolder(row.saved.url, data.folderId)) {
+          fetch('/api/deleteFromS3', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url: row.saved.url, bucket: 'events' })
+          }).catch(() => {});
+        }
+      });
+      uploadStore.clearFor(data.folderId);
+    }
     const updated: EventModel = withKind(base, next);
     // Elegir el tipo solo no es "algo cargado": no genera borrador
     if (kindPicker === 'first' && !dirtyRef.current) pristineRef.current = updated;
@@ -383,7 +420,7 @@ const NewEventPage = () => {
       notify({ type: 'defaultError', message: 'Esperá a que terminen de subir los archivos antes de finalizar.' });
       return;
     }
-    if (folderId && uploadStore.anyPendingFor(folderId)) {
+    if (folderId && kind !== 'alquiler' && uploadStore.anyPendingFor(folderId)) {
       notify({
         type: 'defaultError',
         message: 'Hay archivos elegidos que no se subieron: subilos o quitalos (pestañas Archivos / Música) antes de finalizar.'
@@ -541,6 +578,7 @@ const NewEventPage = () => {
             updateEvent={updateEvent}
             onFormDataChange={onFormDataChange}
             onFileListChange={onFileListChange}
+            onFileOp={onFileOp}
           />
         );
       case EVENT_TABS.TIMING:
@@ -594,6 +632,7 @@ const NewEventPage = () => {
             <FilesHandlerComponent
               event={event}
               onEventUpdated={(ev) => onFileListChange('files', ev.files || [], ev.folderId)}
+              onFileOp={onFileOp}
             />
             <div
               style={{

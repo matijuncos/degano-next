@@ -92,10 +92,19 @@ export function mergeFinishedFiles<T extends Record<string, any>>(data: T, finis
   return next as T;
 }
 
-export type FileOp = { op: 'remove'; url: string } | { op: 'rename'; url: string; name: string };
+export type FileOp =
+  | { op: 'append'; file: AppendedFile }
+  | { op: 'remove'; url: string }
+  | { op: 'rename'; url: string; name: string };
 
-/** Quitar / renombrar UN archivo de una lista (lo aplica el servidor sobre la lista guardada). */
+/**
+ * Agregar / quitar / renombrar UN archivo de una lista. Lo usa el servidor sobre
+ * la lista guardada y el navegador sobre la que muestra: aplicar la operación
+ * (en vez de reemplazar la lista con la respuesta) no depende del orden en que
+ * llegan las respuestas.
+ */
 export function applyFileOp<T extends { url: string; name: string }>(list: T[], op: FileOp): T[] {
+  if (op.op === 'append') return list.some((f) => f.url === op.file.url) ? list : [...list, op.file as unknown as T];
   if (op.op === 'remove') return list.filter((f) => f.url !== op.url);
   return renameFile(list, op.url, op.name);
 }

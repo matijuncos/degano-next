@@ -26,6 +26,8 @@ import { EVENT_TABS } from '@/context/config';
 import { useGenres, transformGenresForMusic } from '@/hooks/useGenres';
 import { usePermissions } from '@/hooks/usePermissions';
 import FilesHandlerComponent from '@/components/FilesHandlerComponent/FilesHandlerComponent';
+import type { FileOp } from '@/utils/eventFileAppend';
+import type { FileListField } from '@/utils/eventScope';
 
 type GenreType = {
   genre: string;
@@ -49,6 +51,8 @@ const MusicForm = forwardRef<MusicFormRef, {
   onFormDataChange?: (data: EventModel) => void;
   /** Nuevo evento: el formulario maneja las listas de archivos (una subida puede terminar en otra pestaña) */
   onFileListChange?: (field: 'musicFiles', list: unknown[], folderId?: string) => void;
+  /** Nuevo evento ya creado: cada cambio de archivo guardado en el servidor */
+  onFileOp?: (eventId: string, field: FileListField, op: FileOp) => void;
   hideNavigation?: boolean;
   hiddenSections?: string[];
 }>(({
@@ -58,6 +62,7 @@ const MusicForm = forwardRef<MusicFormRef, {
   updateEvent,
   onFormDataChange,
   onFileListChange,
+  onFileOp,
   hideNavigation = false,
   hiddenSections = []
 }, ref) => {
@@ -1331,6 +1336,7 @@ const MusicForm = forwardRef<MusicFormRef, {
             subfolder='musica'
             title='Archivos de música'
             event={musicData}
+            onFileOp={onFileOp}
             onEventUpdated={(ev: any) => {
               setMusicData((prev: any) => ({ ...prev, musicFiles: ev.musicFiles, folderId: ev.folderId }));
               // Si ya se cambió de pestaña, este formulario no existe más: lo guarda la página
