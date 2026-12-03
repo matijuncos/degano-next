@@ -33,7 +33,8 @@ function asFile(f: any): AppendedFile | null {
 export function planFileAppend(
   body: { field?: unknown; file?: unknown; folderId?: unknown },
   event: Record<string, any>,
-  bucket = 'degano-events-files'
+  /** Host EXACTO del bucket de eventos (el de las URLs públicas que arma el servidor) */
+  bucketHost = 'degano-events-files.s3.us-east-2.amazonaws.com'
 ): FileAppendPlan {
   const field = body.field as FileListField;
   if (!FIELDS.includes(field)) return { ok: false, error: 'Lista de archivos no válida' };
@@ -51,7 +52,7 @@ export function planFileAppend(
     return { ok: false, error: 'Archivo no válido' };
   }
   const prefix = field === 'musicFiles' ? `/${folderId}/musica/` : `/${folderId}/`;
-  if (url.protocol !== 'https:' || !url.hostname.startsWith(`${bucket}.s3.`) || !url.pathname.startsWith(prefix)) {
+  if (url.protocol !== 'https:' || url.hostname.toLowerCase() !== bucketHost.toLowerCase() || !url.pathname.startsWith(prefix)) {
     return { ok: false, error: 'El archivo no es de este evento' };
   }
 

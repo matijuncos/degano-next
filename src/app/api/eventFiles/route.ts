@@ -1,12 +1,12 @@
 // Agrega UN archivo recién subido a la lista de un evento (Archivos o Música)
 // con $push en el servidor. El navegador no manda la lista entera: así no pisa
-// lo que cambió mientras subía (otro archivo borrado, otra pestaña). Mismo
-// permiso que editar el evento (updateEvent).
+// lo que cambió mientras subía (otro archivo borrado, otra pestaña). Permiso:
+// canUploadFiles, el mismo que subir en pantalla.
 import { ObjectId } from 'mongodb';
 import { NextResponse } from 'next/server';
 import clientPromise, { DB_NAME } from '@/lib/mongodb';
 import { withAuth, AuthContext } from '@/lib/withAuth';
-import { EVENTS_BUCKET } from '@/lib/s3Client';
+import { EVENTS_BUCKET, publicS3Url } from '@/lib/s3Client';
 import { planFileAppend } from '@/utils/eventFileAppend';
 
 export const POST = withAuth(async (_context: AuthContext, req: Request) => {
@@ -25,7 +25,7 @@ export const POST = withAuth(async (_context: AuthContext, req: Request) => {
     );
     if (!event) return NextResponse.json({ error: 'El evento no existe' }, { status: 404 });
 
-    const plan = planFileAppend(body, event, EVENTS_BUCKET);
+    const plan = planFileAppend(body, event, new URL(publicS3Url(EVENTS_BUCKET, 'x')).hostname);
     if (!plan.ok) return NextResponse.json({ error: plan.error }, { status: 400 });
 
     if (!plan.alreadyThere) {
@@ -42,4 +42,5 @@ export const POST = withAuth(async (_context: AuthContext, req: Request) => {
     console.error('eventFiles:', err);
     return NextResponse.json({ error: 'No se pudo guardar el archivo en el evento' }, { status: 500 });
   }
-});
+  // Mismo permiso que subir archivos en pantalla (hoy solo admin)
+}, { requiredPermission: 'canUploadFiles' });

@@ -20,6 +20,10 @@ describe('planFileAppend', () => {
   it('rechaza archivos de otra carpeta, otra carpeta del evento o campos no válidos', () => {
     expect(planFileAppend({ field: 'files', file: file(`${BUCKET}/evt-2/b.wav`), folderId: 'evt-2' }, event).ok).toBe(false);
     expect(planFileAppend({ field: 'files', file: file('https://otro.com/evt-1/b.wav'), folderId: 'evt-1' }, event).ok).toBe(false);
+    // dominio parecido pero de otro sitio
+    expect(
+      planFileAppend({ field: 'files', file: file('https://degano-events-files.s3.evil.com/evt-1/b.wav'), folderId: 'evt-1' }, event).ok
+    ).toBe(false);
     expect(planFileAppend({ field: 'equipment', file: file(`${BUCKET}/evt-1/b.wav`), folderId: 'evt-1' }, event).ok).toBe(false);
     expect(planFileAppend({ field: 'files', file: { url: `${BUCKET}/evt-1/b.wav` }, folderId: 'evt-1' }, event).ok).toBe(false);
   });
