@@ -127,6 +127,17 @@ describe('keepFileLists', () => {
     expect(keepFileLists(saved, { _id: 'otro', files: [] })).toBe(saved);
     expect(keepFileLists(saved, null)).toBe(saved);
   });
+
+  it('conserva los videos (la respuesta de updateEvent no los trae)', () => {
+    const videos = [{ _id: 'v1', status: 'active' }];
+    const prev = { _id: 'e1', files: [], musicFiles: [], videos };
+    const saved: Record<string, any> = { _id: 'e1', type: 'Fiesta', files: [], musicFiles: [] };
+    expect(keepFileLists(saved, prev).videos).toBe(videos);
+    // Si la respuesta sí los trae y antes no había, quedan los de la respuesta
+    const withVideos = { ...saved, videos };
+    expect(keepFileLists(withVideos, { _id: 'e1' }).videos).toBe(videos);
+    expect('videos' in keepFileLists(saved, { _id: 'e1' })).toBe(false);
+  });
 });
 
 describe('clampFileName / pickAbandonedFolder', () => {

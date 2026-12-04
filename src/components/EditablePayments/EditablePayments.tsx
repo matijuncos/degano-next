@@ -1,5 +1,6 @@
 'use client';
 import { useDeganoCtx } from '@/context/DeganoContext';
+import { keepFileLists } from '@/utils/eventFileAppend';
 import useNotification from '@/hooks/useNotification';
 import { Box, Button, Flex, Group, Input, Text, Divider, ActionIcon, FileButton } from '@mantine/core';
 import { DatePickerInput } from '@mantine/dates';
@@ -258,7 +259,8 @@ const EditablePayments = () => {
       if (!response.ok) throw new Error(data.error || 'Error al actualizar');
       const updatedEvent = data.event || event;
       notify();
-      setSelectedEvent(updatedEvent);
+      // Conserva archivos y videos que la respuesta no trae (ver keepFileLists)
+      setSelectedEvent((prev: any) => keepFileLists(updatedEvent, prev));
       updateEventInList(updatedEvent);
     } catch (error) {
       notify({ type: 'defaultError' });

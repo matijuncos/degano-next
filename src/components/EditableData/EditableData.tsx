@@ -1,4 +1,5 @@
 import { useDeganoCtx } from '@/context/DeganoContext';
+import { keepFileLists } from '@/utils/eventFileAppend';
 import {
   Box,
   CheckIcon,
@@ -102,7 +103,8 @@ const EditableData = ({
         return;
       }
       const updatedEvent = result.event || event;
-      setSelectedEvent(updatedEvent);
+      // Conserva archivos y videos que la respuesta no trae (ver keepFileLists)
+      setSelectedEvent((prev: any) => keepFileLists(updatedEvent, prev));
       updateEventInList(updatedEvent);
       notify();
     } catch (error) {

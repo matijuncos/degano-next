@@ -1,4 +1,5 @@
 import { useDeganoCtx } from '@/context/DeganoContext';
+import { keepFileLists } from '@/utils/eventFileAppend';
 import { Box, Table, Text, Button, TextInput, Group } from '@mantine/core';
 import React, { useState } from 'react';
 import {
@@ -39,7 +40,8 @@ const SpotifyTable = () => {
       if (!response.ok) throw new Error(data.error || 'Error al actualizar');
       const updatedEvent = data.event || event;
       notify();
-      setSelectedEvent(updatedEvent);
+      // Conserva archivos y videos que la respuesta no trae (ver keepFileLists)
+      setSelectedEvent((prev: any) => keepFileLists(updatedEvent, prev));
       updateEventInList(updatedEvent);
     } catch (error) {
       notify({type: 'defaultError'});

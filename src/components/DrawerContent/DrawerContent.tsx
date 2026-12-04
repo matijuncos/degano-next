@@ -50,6 +50,7 @@ import { isRental } from '@/utils/eventKind';
 import EquipmentChangeNotice from '@/components/EquipmentChangeNotice/EquipmentChangeNotice';
 import EventVideos from '@/components/EventVideos/EventVideos';
 import { videoExpiresAt } from '@/utils/eventVideos';
+import { keepFileLists } from '@/utils/eventFileAppend';
 
 interface FileItem {
   url: string;
@@ -279,7 +280,8 @@ const DrawerContent = () => {
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || 'Error al guardar la nota');
-      setSelectedEvent(data.event);
+      // La respuesta no trae los videos (getEvent los agrega al leer): se conservan
+      setSelectedEvent((prev: any) => keepFileLists(data.event, prev));
       notify({ message: note.trim() ? 'Nota guardada' : 'Nota quitada' });
       return true;
     } catch (error: any) {
@@ -312,7 +314,8 @@ const DrawerContent = () => {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Error al actualizar');
       setStaffMembers(updatedStaff);
-      setSelectedEvent(data.event);
+      // La respuesta no trae los videos (getEvent los agrega al leer): se conservan
+      setSelectedEvent((prev: any) => keepFileLists(data.event, prev));
       closeStaffModal();
       notify({ message: successMessage });
     } catch (error) {
@@ -384,7 +387,8 @@ const DrawerContent = () => {
 
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Error al actualizar');
-      setSelectedEvent(data.event);
+      // La respuesta no trae los videos (getEvent los agrega al leer): se conservan
+      setSelectedEvent((prev: any) => keepFileLists(data.event, prev));
       notify({ message: 'Staff eliminado correctamente' });
     } catch (error) {
       notify({ type: 'defaultError' });
@@ -456,7 +460,7 @@ const DrawerContent = () => {
       </DrawerHeader>
 
       <Stack gap='xl' style={{ padding: '0 16px', marginBottom: '20px', paddingBottom: '50px' }}>
-        <EquipmentChangeNotice event={selectedEvent} onEventUpdated={(ev) => setSelectedEvent(ev)} />
+        <EquipmentChangeNotice event={selectedEvent} onEventUpdated={(ev) => setSelectedEvent((prev: any) => keepFileLists(ev, prev))} />
         {/* FECHA */}
         <Text size='sm' c='dimmed'>
           {(selectedEvent?.date || selectedEvent?.start)

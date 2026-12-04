@@ -1,7 +1,7 @@
 import { test, expect } from 'vitest';
 import {
   videoExpiresAt, isVideoExpired, validateVideoFile, planVideoStart,
-  planVideoAttach, planVideoCleanup, planDriveSweep, offsetFromRange, type EventVideo
+  planVideoAttach, planVideoCleanup, planDriveSweep, offsetFromRange, mergeVideoList, type EventVideo
 } from './eventVideos';
 
 const NOW = new Date('2026-12-10T12:00:00Z');
@@ -73,4 +73,29 @@ test('offsetFromRange', () => {
   expect(offsetFromRange('bytes=0-16777215')).toBe(16777216);
   expect(offsetFromRange(null)).toBe(0);
   expect(offsetFromRange('basura')).toBe(0);
+});
+
+const vid = (id: string, extra: Partial<EventVideo> = {}): EventVideo => ({
+  _id: id, folderId: 'evt-a', fileId: `f-${id}`, name: `${id}.mp4`, size: 10, mimeType: 'video/mp4',
+  uploadedAt: '2026-12-01T10:00:00.000Z', uploadedBy: 'x', status: 'active', ...extra
+});
+
+test('mergeVideoList: agregar sin caché conserva los que ya se mostraban (fallback)', () => {
+  const r = mergeVideoList(undefined, [vid('a'), vid('b')], { add: vid('c') });
+  expect(r.map((v) => v._id)).toEqual(['a', 'b', 'c']);
+});
+test('mergeVideoList: la caché gana sobre el fallback', () => {
+  expect(mergeVideoList([vid('a')], [vid('a'), vid('b')], { add: vid('c') }).map((v) => v._id)).toEqual(['a', 'c']);
+});
+test('mergeVideoList: agregar es idempotente por _id (reemplaza)', () => {
+  const r = mergeVideoList([vid('a'), vid('b')], undefined, { add: vid('a', { name: 'nuevo.mp4' }) });
+  expect(r.map((v) => v._id)).toEqual(['b', 'a']);
+  expect(r.find((v) => v._id === 'a')!.name).toBe('nuevo.mp4');
+});
+test('mergeVideoList: borrar marca borrado y conserva los otros (también desde el fallback)', () => {
+  const r = mergeVideoList(undefined, [vid('a'), vid('b')], { removeId: 'a', deletedAt: '2026-12-02T00:00:00.000Z', by: 'u1' });
+  expect(r).toHaveLength(2);
+  expect(r[0]).toMatchObject({ _id: 'a', status: 'deleted', deletedAt: '2026-12-02T00:00:00.000Z', deleteReason: 'manual', deletedBy: 'u1' });
+  expect(r[1]).toEqual(vid('b'));
+  expect(mergeVideoList(undefined, undefined, { removeId: 'a', deletedAt: 'x' })).toEqual([]);
 });

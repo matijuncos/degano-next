@@ -122,11 +122,14 @@ export function applyOpToForm<T extends Record<string, any>>(form: T, eventId: s
 /**
  * Respuesta de un guardado de OTRO campo (updateEvent): las listas de archivos
  * las maneja /api/eventFiles, así que se conservan las que ya se muestran (la
- * respuesta puede ser anterior a una subida que terminó).
+ * respuesta puede ser anterior a una subida que terminó). Los videos también se
+ * conservan si la respuesta no los trae.
  */
 export function keepFileLists<T extends Record<string, any>>(saved: T, prev: Record<string, any> | null | undefined): T {
   if (!prev || !saved || String(prev._id) !== String(saved._id)) return saved;
-  return { ...saved, files: prev.files, musicFiles: prev.musicFiles };
+  // Los videos los agrega getEvent al leer (colección aparte): updateEvent no los devuelve
+  const videos = saved.videos ?? prev.videos;
+  return { ...saved, files: prev.files, musicFiles: prev.musicFiles, ...(videos !== undefined ? { videos } : {}) };
 }
 
 /**

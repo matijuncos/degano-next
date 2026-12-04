@@ -1,4 +1,5 @@
 import { useDeganoCtx } from '@/context/DeganoContext';
+import { keepFileLists } from '@/utils/eventFileAppend';
 import React, { useEffect, useMemo, useState } from 'react';
 import useNotification from '@/hooks/useNotification';
 import { isEqual } from 'lodash';
@@ -343,7 +344,8 @@ const EquipmentTable = () => {
 
       // Actualizar el estado del evento
       const updatedEvent = data.event || eventEquipment;
-      setSelectedEvent(updatedEvent);
+      // Conserva archivos y videos que la respuesta no trae (ver keepFileLists)
+      setSelectedEvent((prev: any) => keepFileLists(updatedEvent, prev));
       setEventEquipment(updatedEvent);
       updateEventInList(updatedEvent);
 

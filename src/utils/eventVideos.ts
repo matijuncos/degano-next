@@ -27,6 +27,27 @@ export type EventVideo = {
   driveDeletedAt?: string;
 };
 
+export type VideoListOp = { add: EventVideo } | { removeId: string; deletedAt: string; by?: string };
+
+/**
+ * Lista de videos después de subir/borrar uno en el navegador. `current` es la de
+ * la caché SWR; si todavía no hay (la vista arrancó con los que trajo getEvent),
+ * se parte de `fallback`: nunca de una lista vacía, que haría desaparecer los otros.
+ */
+export function mergeVideoList(
+  current: EventVideo[] | undefined,
+  fallback: EventVideo[] | undefined,
+  op: VideoListOp
+): EventVideo[] {
+  const base = current ?? fallback ?? [];
+  if ('add' in op) return [...base.filter((v) => v._id !== op.add._id), op.add];
+  return base.map((v) =>
+    v._id === op.removeId
+      ? { ...v, status: 'deleted' as const, deletedAt: op.deletedAt, deleteReason: 'manual' as const, ...(op.by ? { deletedBy: op.by } : {}) }
+      : v
+  );
+}
+
 export type VideoEventInfo = { folderId: string; date?: unknown; endDate?: unknown; eventKind?: unknown };
 
 const GB = 1024 ** 3;

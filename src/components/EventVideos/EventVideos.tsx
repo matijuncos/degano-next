@@ -4,7 +4,7 @@ import useSWR, { mutate as globalMutate, preload } from 'swr';
 import { nanoid } from 'nanoid';
 import { Box, Button, Flex, Group, Loader, Modal, Paper, Progress, Stack, Text } from '@mantine/core';
 import { IconDownload, IconTrash, IconUpload, IconVideo, IconX } from '@tabler/icons-react';
-import { validateVideoFile, type EventVideo } from '@/utils/eventVideos';
+import { mergeVideoList, validateVideoFile, type EventVideo } from '@/utils/eventVideos';
 import { ensureDownloadWorker, videoDownloadHref } from '@/utils/videoDownloadClient';
 import { uploadVideo, xhrDrivePut } from '@/utils/uploadVideo';
 import { jsonApi, UploadFailure } from '@/utils/uploadFile';
@@ -44,8 +44,18 @@ export const fetchEventVideos = (folderId: string) => fetcher(swrKey(folderId));
 /** Precarga la lista (ej. Nuevo evento con borrador: al abrir Archivos ya está). */
 export const preloadEventVideos = (folderId: string) => preload(swrKey(folderId), fetcher);
 
-/** Borra un video (Drive + registro) y lo marca borrado en la caché. Tira error con el motivo real. */
-export async function removeEventVideo(folderId: string, id: string): Promise<void> {
+/**
+ * Pone en la caché la lista conocida (la de getEvent, o una recién pedida) si
+ * todavía no hay nada: así subir/borrar parte de esa lista y no de una vacía.
+ */
+export const seedEventVideos = (folderId: string, videos: EventVideo[]) =>
+  globalMutate(swrKey(folderId), (cur?: VideosData) => cur ?? { videos }, { revalidate: false });
+
+/**
+ * Borra un video (Drive + registro) y lo marca borrado en la caché. `fallback` =
+ * lista conocida por si la caché está vacía. Tira error con el motivo real.
+ */
+export async function removeEventVideo(folderId: string, id: string, fallback?: EventVideo[]): Promise<void> {
   let res: Response;
   try {
     res = await fetch('/api/eventVideos', {
@@ -61,9 +71,7 @@ export async function removeEventVideo(folderId: string, id: string): Promise<vo
   await globalMutate(
     swrKey(folderId),
     (cur?: VideosData) => ({
-      videos: (cur?.videos ?? []).map((v) =>
-        v._id === id ? { ...v, status: 'deleted' as const, deletedAt: new Date().toISOString(), deleteReason: 'manual' as const } : v
-      )
+      videos: mergeVideoList(cur?.videos, fallback, { removeId: id, deletedAt: new Date().toISOString() })
     }),
     { revalidate: false }
   );
@@ -83,9 +91,8 @@ export function cancelVideoUploads(folderId: string): void {
 const addVideo = (folderId: string, video: EventVideo) =>
   globalMutate(
     swrKey(folderId),
-    (cur?: VideosData) => ({
-      videos: [...(cur?.videos ?? []).filter((v) => v._id !== video._id), video]
-    }),
+    // La caché ya tiene la lista conocida (seedEventVideos al montar): nunca se parte de vacío
+    (cur?: VideosData) => ({ videos: mergeVideoList(cur?.videos, undefined, { add: video }) }),
     { revalidate: false }
   );
 
@@ -190,6 +197,12 @@ export default function EventVideos({ folderId, ensureFolderId, expiresAt, initi
     ...(initialVideos ? { fallbackData: { videos: initialVideos }, revalidateOnMount: false } : {})
   });
 
+  // fallbackData no entra a la caché: se siembra con la lista que trajo getEvent,
+  // así una subida o un borrado no hacen desaparecer los otros videos
+  useEffect(() => {
+    if (folderId && initialVideos) void seedEventVideos(folderId, initialVideos);
+  }, [folderId, initialVideos]);
+
   const expired = !!expiresAt && expiresAt.getTime() <= Date.now();
   const canUpload = can('canUploadFiles') && !readOnly && !expired;
   const canDelete = can('canDeleteFiles') && !readOnly;
@@ -239,7 +252,7 @@ export default function EventVideos({ folderId, ensureFolderId, expiresAt, initi
     if (!toDelete || !folderId) return;
     setDeleting(true);
     try {
-      await removeEventVideo(folderId, toDelete._id);
+      await removeEventVideo(folderId, toDelete._id, data?.videos);
       notify({ message: 'Video eliminado' });
       setToDelete(null);
     } catch (e: any) {

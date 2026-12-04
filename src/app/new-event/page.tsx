@@ -38,7 +38,8 @@ import EventVideos, {
   eventVideosKey,
   fetchEventVideos,
   preloadEventVideos,
-  removeEventVideo
+  removeEventVideo,
+  seedEventVideos
 } from '@/components/EventVideos/EventVideos';
 import { videoExpiresAt, type EventVideo } from '@/utils/eventVideos';
 import {
@@ -239,15 +240,17 @@ const NewEventPage = () => {
     preloadEventVideos(folderId).catch(() => {});
   }, [draftReady, event.folderId, kind]);
 
-  /** Videos activos ya subidos a la carpeta del formulario (caché si está; si no, se piden). */
-  const activeFolderVideos = async (folderId: string): Promise<EventVideo[]> => {
+  /**
+   * Todos los videos de la carpeta del formulario (caché si está; si no, se piden
+   * y se guardan en la caché, así cada borrado parte de la lista real).
+   */
+  const folderVideos = async (folderId: string): Promise<EventVideo[]> => {
     const cached = swrCache.get(eventVideosKey(folderId))?.data as { videos: EventVideo[] } | undefined;
-    const list = cached
-      ? cached.videos
-      : freshFoldersRef.current.has(folderId)
-        ? []
-        : (await fetchEventVideos(folderId)).videos;
-    return (list ?? []).filter((v) => v.status === 'active');
+    if (cached) return cached.videos ?? [];
+    if (freshFoldersRef.current.has(folderId)) return [];
+    const { videos } = await fetchEventVideos(folderId);
+    await seedEventVideos(folderId, videos ?? []);
+    return videos ?? [];
   };
 
   // Cambio de tab: guardar también en qué tab están
@@ -390,15 +393,16 @@ const NewEventPage = () => {
     if (next === 'alquiler' && kind !== 'alquiler') {
       const hidden = hasRentalHiddenData(data as any);
       // Un alquiler no lleva videos: los ya subidos a la carpeta del formulario se borran
-      let videos: EventVideo[] = [];
+      let allVideos: EventVideo[] = [];
       if (data.folderId) {
         try {
-          videos = await activeFolderVideos(data.folderId);
+          allVideos = await folderVideos(data.folderId);
         } catch (e: any) {
           notify({ type: 'defaultError', message: `No se pudieron revisar los videos: ${e?.message || 'error'}` });
           return;
         }
       }
+      const videos = allVideos.filter((v) => v.status === 'active');
       if (hidden.any || videos.length) {
         const ownCount = hidden.files.filter((f) => fileInFolder(f.url, data.folderId)).length;
         const videosText = videos.length === 1 ? '1 video' : `${videos.length} videos`;
@@ -419,7 +423,7 @@ const NewEventPage = () => {
         const videoErrors: string[] = [];
         for (const v of videos) {
           try {
-            await removeEventVideo(data.folderId!, v._id);
+            await removeEventVideo(data.folderId!, v._id, allVideos);
           } catch (e: any) {
             videoErrors.push(`${v.name}: ${e?.message || 'error'}`);
           }
