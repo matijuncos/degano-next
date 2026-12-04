@@ -256,6 +256,22 @@ Degano alquila equipos a terceros. Campo `events.eventKind: 'evento' | 'alquiler
 - **Un alquiler no tiene `music`:** todo código nuevo que lea `event.music.x` va con `?.` o detrás de `!isRental(...)`.
 - **Calendario:** cobre por estado (`rentalEventColors`; elegido para no parecerse a ningún calendario en uso, ej. el gris de Reuniones) + 🚚 en el título; tilde propio **"Alquileres"** en el sidebar, independiente de "Eventos" (cada uno los oculta en su pantalla; `rentalsHidden` en `calendarViewPrefs`, `showInternalEvent`). Los ven todos los roles con el mismo detalle por rol que un evento (teléfonos/precios/pagos según rol). Cartel `RentalBadge` en página, Nuevo evento, Próximos eventos y `/events`.
 
+### 12. Videos del evento (Google Drive) (CRÍTICO)
+
+Videos de eventos (hasta **2 GB** cada uno, `MAX_EVENT_VIDEO_BYTES`) en el **Google Drive de la cuenta Degano App** (la ya conectada, scope `drive.file`, 15 GB). **Costo $0.** Lógica pura en `/src/utils/eventVideos.ts` y `/src/utils/uploadVideo.ts` (`VIDEO_MAX_STALLS`), `/src/utils/videoDownloadClient.ts` (todas testeadas). Spec: `docs/superpowers/specs/2026-12-03-event-videos-drive-design.md`.
+
+- **Por qué Drive y no S3:** pedido de Juan, $0 (S3 costaría). **Por qué nada pasa por Vercel:** Hobby tiene 10 GB/mes de Fast Origin Transfer y al pasarse **pausa TODA la app** (503) hasta 30 días. Subida y descarga van navegador ↔ Google, jamás por una API route.
+- **Colección `event_videos` por `folderId`** (`fileId` único; `status: 'active' | 'deleted'`, `deleteReason: manual | expired | orphan | rental`, `driveDeletedAt?`). **El evento NO guarda videos:** `getEvent` los agrega en la misma request (0 requests extra), `updateEvent` los ignora (`withoutFileFields`) y `keepFileLists` los conserva, así una copia vieja nunca pisa la lista. Los borrados quedan como registro. Se identifican en Drive por `appProperties` (`kind: 'event-video'`, `folderId`); sin carpeta ni variable de carpeta.
+- **Vencimiento = fin del evento (`endDate`, o `date`) + 72 h** (`VIDEO_EXPIRY_MS`, `videoExpiresAt`), **calculado al leer, NUNCA guardado**: cambiar la fecha del evento lo mueve solo. Fechas string ISO o `Date`.
+- **Permisos:** subir (`start`/`attach`) `canUploadFiles`, borrar (`remove`) `canDeleteFiles`, listar y **descargar todos** (`withAuth`). `sanitizeEventForRole` no toca `videos`. Borrar pide confirmación y lo saca del evento y de Drive.
+- **Subida retomable directa a Google** (`src/lib/googleDrive.ts`, `/api/eventVideos`): `start` controla permiso, tipo, tamaño, espacio libre, evento vencido y alquiler, y manda el `Origin` del navegador (CORS del PUT); el navegador sube partes de 16 MiB (`VIDEO_CHUNK_BYTES`), retoma con `Content-Range: bytes */total` y corta tras `VIDEO_MAX_STALLS`; `attach` verifica el archivo en Drive, lo deja "cualquiera con el link (lector)" y lo inserta (idempotente por `fileId`). 2 requests a la app por video. Nuevo evento: clave del `uploadStore` `<folderId>|videos` (ya cubierta por `anyActiveFor`/`anyPendingFor`: no se finaliza con videos subiendo).
+- **Descarga por service worker:** `public/descargas/sw.js` (scope `/descargas/`) atiende `/descargas/video/<fileId>/<nombre>?s=<tamaño>`, trae el video de la API de Drive (`alt=media` + `NEXT_PUBLIC_GAPICONFIG_APIKEY`, Range incluido) y lo devuelve con `Content-Disposition` con el nombre real. El link va **SIN atributo `download`** (con él Chrome saltea el service worker). Respaldo sin SW (primera visita, http por IP): `src/app/descargas/video/[fileId]/[name]` redirige a la API (baja con el código como nombre). **NO usar `drive.usercontent.google.com`:** con sesión de Google abierta muestra la pantalla "no se pudo analizar" y saca de la app. Falta probar Safari/Firefox/iPhone (necesita https).
+- **Borrado:** primero `status: 'deleted'` en Mongo, después `files.delete` definitivo en Drive (sin papelera). Si Drive falla, queda sin `driveDeletedAt` y el cron reintenta.
+- **Cron diario** (`vercel.json`, `/api/cron/eventVideos`, 09:00 UTC = **06:00 AR**, protegido con `CRON_SECRET`, `maxDuration = 300`, `TIME_BUDGET_MS`, **200 borrados por corrida**): vencidos (`expired`), eventos alquiler (`rental`), **huérfanos** (sin evento y subidos hace > 48 h, `ORPHAN_GRACE_MS`: Nuevo evento abandonado, "empezar de cero", evento borrado), reintento de borrados de Drive pendientes y **barrido de Drive** (archivos con `kind: 'event-video'` no registrados y > 48 h: subida que nunca se guardó).
+- **Alquiler: sin videos** (UI oculta, `start` rechaza, el cron los borra). Tampoco van en el PDF.
+- **Dónde está la UI** (`src/components/EventVideos/EventVideos.tsx`): Nuevo evento (pestaña Archivos, con el `folderId` del formulario; pasar a alquiler los borra con el aviso existente), página del evento (pestaña Archivos y acordeón), drawer del calendario (solo descargar). Al cambiar de tipo o empezar de cero: `cancelVideoUploads` / `removeEventVideo`; `seedEventVideos` precarga la lista.
+- **El Drive es el MISMO en QA y en prod (CRÍTICO):** `MONGODB_DB` no lo separa. En pruebas, borrar **solo videos de prueba** (se borran de verdad, sin papelera).
+
 ---
 
 ## Estructura del Proyecto
@@ -286,6 +302,8 @@ src/
 │   │   ├── staffLedger/    # Cobros de STAFF (admin) + /me (empleado)
 │   │   ├── staffPolicy/    # Póliza de seguro (PDF S3)
 │   │   ├── staffRoles/     # Catálogo de roles de STAFF con montos (admin) / nombres (resto)
+│   │   ├── eventVideos/    # Videos del evento en Google Drive (regla 12)
+│   │   ├── cron/           # Crons de Vercel (eventVideos, protegido con CRON_SECRET)
 │   │   └── ...
 │   ├── new-event/          # Página crear evento (formulario 10 tabs)
 │   ├── event/[id]/         # Página editar evento
@@ -334,6 +352,7 @@ src/
 | `tasks` | Tareas de los tableros (`boardId`, `status`, `order`, `assigneeId` = `_id` de empleado) |
 | `staff_roles` | Roles de STAFF con historial de montos por evento (ver regla 8) |
 | `price_batches` | Lotes del aumento masivo de precios de equipos (para deshacer el último) |
+| `event_videos` | Videos del evento en Google Drive, por `folderId`; vencimiento calculado (ver regla 12) |
 | `staff_ledger` | Cuenta corriente de cobros de STAFF: montos por evento, extras, pagos y adelantos (ver regla 7) |
 
 ## Convenciones de Código
@@ -352,7 +371,7 @@ src/
 - **Equipamiento en eventos:** Siempre actualizar `scheduledUses` + historial al agregar/quitar/modificar
 - **Archivos:** todo a S3. Archivos de eventos y de Música → `degano-events-files` (carpeta `<folderId>`, Música en `<folderId>/musica`), subidos directo del navegador con URL firmada (`/api/uploadToS3`, `bucket: 'events'`)
   - **Subida pesada (`FilesHandlerComponent`):** hasta **1 GB** por archivo (videos hasta 100 MB por ahora). Hasta 15 MB va en una request (`/api/uploadToS3`); más grande, **en partes** (`/api/uploadMultipart` start/complete/abort: partes de 10 MB, 4 a la vez, reintento por parte, URLs de 12 h, el `complete` arma las partes con `ListParts` sin tocar el CORS). Barra de progreso por archivo, motivo real del error, **cada archivo se guarda en el evento apenas termina** (evento creado: `POST /api/eventFiles` cambia de a UN archivo en el servidor: `append` ($push), `remove` ($pull), `rename`, y `folder` asigna carpeta a eventos viejos antes de subir; nunca se manda la lista entera; **`updateEvent` ignora `files`, `musicFiles` y `folderId` del cuerpo** (`withoutFileFields`), así una copia vieja no pisa una subida; el navegador aplica la misma operación (`applyFileOp`) en vez de reemplazar la lista con la respuesta. Nuevo evento: cada archivo terminado queda en `uploadStore.recordFinished(folderId)` y la página lo AGREGA a su formulario con `mergeFinishedFiles` aunque se haya cambiado de pestaña o salido y vuelto; borrar/renombrar van por `onFileListChange`; no se puede empezar de cero, cambiar el tipo ni finalizar con subidas en curso o archivos elegidos sin subir; pasar a alquiler descarta lo elegido; sin borrador, Nuevo evento adopta la carpeta con archivos terminados que quedó en memoria; recién creado, recibe los cambios por `onFileOp`) y aviso al cerrar la pestaña. Las subidas en curso viven fuera del componente (`uploadStore`): siguen al cambiar de pestaña y se ven al volver. Nuevo evento no se finaliza mientras haya subidas. Conexión sin avance 60 s → se corta y se reintenta; si una parte falla del todo se cortan las demás; si solo falló el guardado, reintentar no vuelve a subir. Servidor: subir al bucket de eventos exige `canUploadFiles` (`requirePermission`), carpeta de evento válida y nombre limpio (`safeFileName`); el cierre controla el límite de video por extensión; `uploadToS3` permite 120/min. Tipo vacío → se deduce por la extensión. Lógica pura en `/src/utils/uploadRules.ts`, `uploadQueue.ts`, `uploadFile.ts` (testeadas).
-  - Las subidas en partes que quedan a medias las borra la regla de S3 **"abortar subidas incompletas a 1 día"** del bucket `degano-events-files` (`docs/s3-lifecycle-abort-multipart.md`). La carpeta `videos/` está reservada para los videos con borrado automático (todavía no).
+  - Las subidas en partes que quedan a medias las borra la regla de S3 **"abortar subidas incompletas a 1 día"** del bucket `degano-events-files` (`docs/s3-lifecycle-abort-multipart.md`).
 - **S3 Buckets:** `degano-equipment-uploads`, `degano-bands`, `degano-budgets`, `degano-events-files`
 
 ## Patrones Importantes
@@ -423,4 +442,5 @@ En el diseño, listar estos puntos de integración explícitamente para que el u
 - `MONGODB_URI`
 - `MONGODB_DB` (opcional): nombre de la base. Sin definir = `degano-app` (prod). En local, apuntar a la copia de QA (ej. `degano-app-qa`). **En el código nunca escribir `'degano-app'`: usar `DB_NAME` de `@/lib/mongodb`.** Ojo: QA comparte los buckets de S3 con prod (borrar un archivo en QA lo borra de verdad).
 - `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`
+- `CRON_SECRET`: protege `/api/cron/eventVideos` (Vercel lo manda como `Authorization: Bearer`). Cargarlo en Vercel Production antes del deploy de videos.
 - `GOOGLE_DRIVE_FOLDER_ID`, `GOOGLE_REFRESH_TOKEN`, `NEXT_PUBLIC_GAPICONFIG_APIKEY`, `NEXT_PUBLIC_GAPICONFIG_CLIENTID`
