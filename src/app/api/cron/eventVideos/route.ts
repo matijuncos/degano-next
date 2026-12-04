@@ -8,6 +8,10 @@ import { deleteFromDrive, markDeleted, serializeVideo, videosCollection } from '
 import { planDriveSweep, planVideoCleanup, type VideoEventInfo } from '@/utils/eventVideos';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 300;
+
+/** Pasado este tiempo no se empiezan borrados nuevos (queda margen bajo maxDuration). */
+const TIME_BUDGET_MS = 240_000;
 
 /** Corte de seguridad: borrados por corrida (los tres tipos juntos). Lo que quede, al día siguiente. */
 const MAX_DELETIONS_PER_RUN = 200;
@@ -31,6 +35,13 @@ export async function GET(req: NextRequest) {
     const now = new Date();
     const counts = { expired: 0, rental: 0, orphan: 0, retried: 0, swept: 0, failed: 0 };
     let budget = MAX_DELETIONS_PER_RUN;
+    const startedAt = Date.now();
+    let stoppedEarly = false;
+    /** true si no hay que empezar más borrados (cupo agotado o se acabó el tiempo). */
+    const exhausted = () => {
+      if (Date.now() - startedAt > TIME_BUDGET_MS) stoppedEarly = true;
+      return budget <= 0 || stoppedEarly;
+    };
 
     // 1 y 2. Activos que corresponde borrar (secuencial: límites de Drive).
     const active = (await col.find({ status: 'active' }).toArray()).map(serializeVideo);
@@ -46,7 +57,7 @@ export async function GET(req: NextRequest) {
       }
     }
     for (const item of planVideoCleanup(active, events, now)) {
-      if (budget <= 0) break;
+      if (exhausted()) break;
       try {
         if (!(await markDeleted(db, new ObjectId(item.id), item.reason, null))) continue;
         budget--;
@@ -63,7 +74,7 @@ export async function GET(req: NextRequest) {
       .find({ status: 'deleted', driveDeletedAt: { $exists: false } })
       .toArray();
     for (const doc of pending) {
-      if (budget <= 0) break;
+      if (exhausted()) break;
       budget--;
       try {
         if (await deleteFromDrive(db, { _id: doc._id, fileId: doc.fileId })) counts.retried++;
@@ -75,10 +86,10 @@ export async function GET(req: NextRequest) {
     }
 
     // 4. Archivos de Drive que nunca se registraron.
-    if (budget > 0) {
+    if (!exhausted()) {
       const [files, known] = await Promise.all([listEventVideoFiles(), col.distinct('fileId')]);
       for (const id of planDriveSweep(files, new Set<string>(known), now)) {
-        if (budget <= 0) break;
+        if (exhausted()) break;
         budget--;
         try {
           await deleteDriveFile(id);
@@ -90,7 +101,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    return NextResponse.json(counts);
+    return NextResponse.json({ ...counts, stoppedEarly });
   } catch (e) {
     console.error('cron eventVideos:', (e as Error).message);
     return NextResponse.json({ error: 'Falló el cron de videos' }, { status: 500 });
