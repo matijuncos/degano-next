@@ -48,6 +48,8 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import React, { useEffect, useState, useMemo } from 'react';
 import { useUser } from '@auth0/nextjs-auth0/client';
 import FilesHandlerComponent from '@/components/FilesHandlerComponent/FilesHandlerComponent';
+import EventVideos from '@/components/EventVideos/EventVideos';
+import { videoExpiresAt } from '@/utils/eventVideos';
 import { eventForPage } from '@/utils/eventScope';
 import { keepFileLists } from '@/utils/eventFileAppend';
 import { isRental } from '@/utils/eventKind';
@@ -2378,6 +2380,27 @@ const EventPageContent = () => {
   // Alquiler: sin Show, Música, Timing ni Archivos (ver utils/eventKind)
   const rental = isRental(selectedEvent);
   const isThisEvent = !!eventForFiles;
+  // Videos del evento (Drive): carpeta propia del evento; un evento viejo sin carpeta recibe una al subir
+  const ensureVideoFolderId = async (): Promise<string> => {
+    const eventId = eventForFiles?._id ? String(eventForFiles._id) : null;
+    if (!eventId) throw new Error('No se pudo preparar la carpeta del evento');
+    const res = await fetch('/api/eventFiles', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ _id: eventId, action: 'folder' })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.folderId) throw new Error(data?.error || 'No se pudo preparar la carpeta del evento');
+    setSelectedEvent((prev: any) => (prev && String(prev._id) === eventId ? { ...prev, folderId: data.folderId } : prev));
+    return data.folderId;
+  };
+  const videosBlock = eventForFiles ? (
+    <EventVideos
+      folderId={eventForFiles.folderId}
+      ensureFolderId={ensureVideoFolderId}
+      expiresAt={videoExpiresAt(eventForFiles)}
+    />
+  ) : null;
 
   // Fetch event directly from API instead of using cached allEvents
   useEffect(() => {
@@ -2542,7 +2565,12 @@ const EventPageContent = () => {
         <EquipmentInformation />
       </PDFActions>
     ),
-    files: <FilesHandlerComponent event={eventForFiles} />,
+    files: (
+      <>
+        <FilesHandlerComponent event={eventForFiles} />
+        {!rental && videosBlock}
+      </>
+    ),
     payments: (
       <PDFActions
         sectionKey='payments'
@@ -2752,7 +2780,10 @@ const EventPageContent = () => {
         </AccordionSet> */}
         {!rental && (
           <AccordionSet value='Archivos'>
-            <FilesHandlerComponent event={eventForFiles} />
+            <>
+              <FilesHandlerComponent event={eventForFiles} />
+              {videosBlock}
+            </>
           </AccordionSet>
         )}
         {isAdmin && (

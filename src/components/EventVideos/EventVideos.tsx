@@ -1,0 +1,366 @@
+'use client';
+import { useRef, useState, useSyncExternalStore } from 'react';
+import useSWR, { mutate as globalMutate } from 'swr';
+import { nanoid } from 'nanoid';
+import { Box, Button, Flex, Group, Loader, Modal, Paper, Progress, Stack, Text } from '@mantine/core';
+import { IconDownload, IconTrash, IconUpload, IconVideo, IconX } from '@tabler/icons-react';
+import { driveDownloadUrl, validateVideoFile, type EventVideo } from '@/utils/eventVideos';
+import { uploadVideo, xhrDrivePut } from '@/utils/uploadVideo';
+import { jsonApi, UploadFailure } from '@/utils/uploadFile';
+import { processSequentially } from '@/utils/uploadQueue';
+import { arDay } from '@/utils/staffLedger';
+import { ensureUnloadGuard, formatMB, statusText, uploadStore, type PendingUpload } from '@/utils/uploadStore';
+import useNotification from '@/hooks/useNotification';
+import { usePermissions } from '@/hooks/usePermissions';
+
+// Subidas en curso, fuera de React: siguen aunque se cambie de pestaña (igual que Archivos).
+const runningKeys = new Set<string>();
+const controllers = new Map<string, AbortController>();
+const lastProgress = new Map<string, number>();
+
+type VideosData = { videos: EventVideo[] };
+const swrKey = (folderId: string) => `/api/eventVideos?folderId=${folderId}`;
+
+const fetcher = async (url: string): Promise<VideosData> => {
+  const res = await fetch(url);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.error || `Error ${res.status}`);
+  return data;
+};
+
+// dd/mm en hora argentina
+const ddmm = (v: string | Date) => {
+  const d = arDay(v);
+  return d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : '';
+};
+
+const addVideo = (folderId: string, video: EventVideo) =>
+  globalMutate(
+    swrKey(folderId),
+    (cur?: VideosData) => ({
+      videos: [...(cur?.videos ?? []).filter((v) => v._id !== video._id), video]
+    }),
+    { revalidate: false }
+  );
+
+/** Sube de a un video los pendientes de la clave; cada uno se guarda en el evento apenas termina. */
+async function runBatch(key: string, folderId: string, notify: (o: any) => void) {
+  if (runningKeys.has(key)) return;
+  runningKeys.add(key);
+  ensureUnloadGuard();
+  let ok = 0;
+  let failed = 0;
+  let lastError = '';
+  try {
+    for (;;) {
+      const toUpload = uploadStore.get(key).filter((p) => p.status === 'pending');
+      if (toUpload.length === 0) break;
+      const results = await processSequentially(toUpload, async (p) => {
+        if (!uploadStore.has(key, p.id)) throw new UploadFailure('aborted', p.file.name);
+        const ctrl = new AbortController();
+        controllers.set(p.id, ctrl);
+        uploadStore.update(key, p.id, { status: 'uploading', loaded: 0, message: undefined, retries: 0 });
+        try {
+          const video = await uploadVideo(p.file, folderId, {
+            api: jsonApi,
+            put: xhrDrivePut,
+            signal: ctrl.signal,
+            onProgress: (loaded, total) => {
+              const now = Date.now();
+              if (loaded < total && now - (lastProgress.get(p.id) || 0) < 200) return;
+              lastProgress.set(p.id, now);
+              uploadStore.update(key, p.id, { loaded });
+            },
+            onRetry: () => {
+              const cur = uploadStore.get(key).find((x) => x.id === p.id);
+              uploadStore.update(key, p.id, { retries: (cur?.retries || 0) + 1 });
+            }
+          });
+          await addVideo(folderId, video);
+          uploadStore.update(key, p.id, { status: 'done', loaded: p.file.size });
+        } catch (error) {
+          const aborted = ctrl.signal.aborted || (error as any)?.name === 'AbortError';
+          const message = aborted ? 'Cancelado' : error instanceof Error ? error.message : 'Error al subir el video';
+          if (aborted) uploadStore.remove(key, p.id);
+          else uploadStore.update(key, p.id, { status: 'error', message });
+          throw aborted ? new UploadFailure('aborted', p.file.name) : error;
+        } finally {
+          controllers.delete(p.id);
+          lastProgress.delete(p.id);
+        }
+      });
+      for (const r of results) {
+        if (r.ok) ok++;
+        else if ((r.error as any)?.reason !== 'aborted') {
+          failed++;
+          lastError = (r.error as Error)?.message || '';
+        }
+      }
+    }
+  } finally {
+    runningKeys.delete(key);
+    uploadStore.removeWhere(key, (p) => p.status === 'done');
+  }
+  if (failed) {
+    notify({
+      type: 'defaultError',
+      message: ok ? `${ok} ${ok === 1 ? 'video subido' : 'videos subidos'}, ${failed} con error (ver el detalle).` : lastError || 'Error al subir el video'
+    });
+  } else if (ok) {
+    notify({ message: ok === 1 ? 'Video subido' : `${ok} videos subidos` });
+  }
+}
+
+interface Props {
+  folderId: string | undefined;
+  /** Asigna carpeta a un evento viejo que no tiene (antes de subir) */
+  ensureFolderId: () => Promise<string>;
+  expiresAt: Date | null;
+  initialVideos?: EventVideo[];
+  readOnly?: boolean;
+}
+
+export default function EventVideos({ folderId, ensureFolderId, expiresAt, initialVideos, readOnly }: Props) {
+  const { can } = usePermissions();
+  const notify = useNotification();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [toDelete, setToDelete] = useState<EventVideo | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const key = folderId ? `${folderId}|videos` : '';
+  const pending = useSyncExternalStore(
+    uploadStore.subscribe,
+    () => (key ? uploadStore.get(key) : uploadStore.get('sin-carpeta|videos')),
+    () => uploadStore.get('sin-carpeta|videos')
+  );
+
+  const { data, error } = useSWR<VideosData>(folderId ? swrKey(folderId) : null, fetcher, {
+    revalidateOnFocus: false,
+    dedupingInterval: 30_000,
+    ...(initialVideos ? { fallbackData: { videos: initialVideos }, revalidateOnMount: false } : {})
+  });
+
+  const expired = !!expiresAt && expiresAt.getTime() <= Date.now();
+  const canUpload = can('canUploadFiles') && !readOnly && !expired;
+  const canDelete = can('canDeleteFiles') && !readOnly;
+
+  const active = (data?.videos ?? []).filter((v) => v.status === 'active');
+  const removed = (data?.videos ?? []).filter((v) => v.status === 'deleted');
+
+  const handlePick = async (list: FileList | null) => {
+    const files = Array.from(list ?? []);
+    if (inputRef.current) inputRef.current.value = '';
+    if (!files.length) return;
+    const rejected: string[] = [];
+    const accepted: PendingUpload[] = [];
+    for (const file of files) {
+      const reason = validateVideoFile({ name: file.name, size: file.size, type: file.type });
+      if (reason) rejected.push(`${file.name}: ${reason}`);
+      else accepted.push({ id: nanoid(), file, status: 'pending', loaded: 0 });
+    }
+    if (rejected.length) notify({ type: 'defaultError', message: rejected.join(' ') });
+    if (!accepted.length) return;
+    let folder = folderId;
+    if (!folder) {
+      try {
+        folder = await ensureFolderId();
+      } catch (e: any) {
+        notify({ type: 'defaultError', message: e?.message || 'No se pudo preparar la carpeta del evento' });
+        return;
+      }
+    }
+    const k = `${folder}|videos`;
+    uploadStore.add(k, accepted);
+    void runBatch(k, folder, notify);
+  };
+
+  const cancelOrDismiss = (p: PendingUpload) => {
+    controllers.get(p.id)?.abort();
+    uploadStore.remove(key, p.id);
+  };
+
+  const retry = (p: PendingUpload) => {
+    if (!folderId) return;
+    uploadStore.update(key, p.id, { status: 'pending', message: undefined, loaded: 0 });
+    void runBatch(key, folderId, notify);
+  };
+
+  const confirmDelete = async () => {
+    if (!toDelete || !folderId) return;
+    setDeleting(true);
+    try {
+      const res = await fetch('/api/eventVideos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'remove', id: toDelete._id })
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body?.error || `Error ${res.status}`);
+      const id = toDelete._id;
+      await globalMutate(
+        swrKey(folderId),
+        (cur?: VideosData) => ({
+          videos: (cur?.videos ?? []).map((v) =>
+            v._id === id ? { ...v, status: 'deleted' as const, deletedAt: new Date().toISOString(), deleteReason: 'manual' as const } : v
+          )
+        }),
+        { revalidate: false }
+      );
+      notify({ message: 'Video eliminado' });
+      setToDelete(null);
+    } catch (e: any) {
+      notify({ type: 'defaultError', message: e?.message === 'Failed to fetch' ? 'Sin conexión' : e?.message || 'No se pudo borrar el video' });
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const loading = !!folderId && !data && !error;
+  // Evento viejo sin carpeta: todavía no tiene videos
+  const noFolder = !folderId;
+
+  return (
+    <Box mt='lg'>
+      <Group gap='xs' mb='xs'>
+        <IconVideo size={20} />
+        <Text fw={600}>Videos del evento</Text>
+      </Group>
+      {expiresAt && (
+        <Text size='sm' c='dimmed' mb='sm'>
+          Se borran a partir del {ddmm(expiresAt)}
+        </Text>
+      )}
+
+      {canUpload && (
+        <>
+          <input
+            ref={inputRef}
+            type='file'
+            multiple
+            accept='video/*'
+            hidden
+            onChange={(e) => void handlePick(e.target.files)}
+          />
+          <Button
+            leftSection={<IconUpload size={16} />}
+            onClick={() => inputRef.current?.click()}
+            fullWidth
+            hiddenFrom='sm'
+            mb='sm'
+          >
+            Subir videos
+          </Button>
+          <Button leftSection={<IconUpload size={16} />} onClick={() => inputRef.current?.click()} visibleFrom='sm' mb='sm'>
+            Subir videos
+          </Button>
+        </>
+      )}
+
+      {pending.length > 0 && (
+        <Stack gap='xs' mb='sm'>
+          {pending.map((p) => (
+            <Paper key={p.id} withBorder p='xs'>
+              <Flex justify='space-between' align='center' gap='xs'>
+                <Box style={{ minWidth: 0 }}>
+                  <Text size='sm' truncate>
+                    {p.file.name}
+                  </Text>
+                  <Text size='xs' c={p.status === 'error' ? 'red' : 'dimmed'}>
+                    {p.status === 'error' ? p.message : p.status === 'pending' ? `En espera · ${formatMB(p.file.size)}` : statusText(p)}
+                  </Text>
+                </Box>
+                <Group gap={4} wrap='nowrap'>
+                  {p.status === 'error' && (
+                    <Button size='compact-xs' variant='light' onClick={() => retry(p)}>
+                      Reintentar
+                    </Button>
+                  )}
+                  <Button size='compact-xs' variant='subtle' color='gray' onClick={() => cancelOrDismiss(p)} aria-label='Quitar'>
+                    <IconX size={14} />
+                  </Button>
+                </Group>
+              </Flex>
+              {(p.status === 'uploading' || p.status === 'retrying') && (
+                <Progress mt={6} size='sm' value={p.file.size ? (p.loaded / p.file.size) * 100 : 0} animated />
+              )}
+            </Paper>
+          ))}
+        </Stack>
+      )}
+
+      {loading && (
+        <Flex justify='center' py='sm'>
+          <Loader size='sm' />
+        </Flex>
+      )}
+      {error && !data && (
+        <Text size='sm' c='red'>
+          No se pudieron cargar los videos: {error.message}
+        </Text>
+      )}
+      {(data || noFolder) && active.length === 0 && pending.length === 0 && (
+        <Text size='sm' c='dimmed'>
+          No hay videos cargados.
+        </Text>
+      )}
+
+      <Stack gap='xs'>
+        {active.map((v) => (
+          <Paper key={v._id} withBorder p='xs'>
+            <Flex justify='space-between' align='center' gap='xs' wrap='wrap'>
+              <Box style={{ minWidth: 0, flex: 1 }}>
+                <Text size='sm' truncate>
+                  {v.name}
+                </Text>
+                <Text size='xs' c='dimmed'>
+                  {formatMB(v.size)}
+                </Text>
+              </Box>
+              <Group gap='xs' wrap='nowrap'>
+                <Button
+                  component='a'
+                  href={driveDownloadUrl(v.fileId)}
+                  size='xs'
+                  variant='light'
+                  leftSection={<IconDownload size={14} />}
+                >
+                  Descargar
+                </Button>
+                {canDelete && (
+                  <Button size='xs' variant='light' color='red' onClick={() => setToDelete(v)} aria-label='Borrar video'>
+                    <IconTrash size={14} />
+                  </Button>
+                )}
+              </Group>
+            </Flex>
+          </Paper>
+        ))}
+      </Stack>
+
+      {removed.length > 0 && (
+        <Stack gap={2} mt='sm'>
+          {removed.map((v) => (
+            <Text key={v._id} size='xs' c='dimmed'>
+              {v.name} — eliminado el {v.deletedAt ? ddmm(v.deletedAt) : ''}
+              {v.deleteReason === 'manual' ? ' (a mano)' : ''}
+            </Text>
+          ))}
+        </Stack>
+      )}
+
+      <Modal opened={!!toDelete} onClose={() => !deleting && setToDelete(null)} title='Borrar video' centered>
+        <Text size='sm' mb='md'>
+          {`¿Borrar el video «${toDelete?.name ?? ''}»? Se elimina del evento y de Drive. No se puede deshacer.`}
+        </Text>
+        <Group justify='flex-end'>
+          <Button variant='default' onClick={() => setToDelete(null)} disabled={deleting}>
+            Cancelar
+          </Button>
+          <Button color='red' onClick={() => void confirmDelete()} loading={deleting}>
+            Borrar
+          </Button>
+        </Group>
+      </Modal>
+    </Box>
+  );
+}
