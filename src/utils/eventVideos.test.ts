@@ -1,7 +1,7 @@
 import { test, expect } from 'vitest';
 import {
   videoExpiresAt, isVideoExpired, validateVideoFile, planVideoStart,
-  planVideoAttach, planVideoCleanup, planDriveSweep, offsetFromRange, mergeVideoList, reconcileVideoLists, driveFileBelongsToDb, planDriveDelete, isDriveUploadSessionUrl, cancelUploadOutcome, mapDriveStatusResponse, type EventVideo
+  planVideoAttach, planVideoCleanup, planDriveSweep, offsetFromRange, mergeVideoList, reconcileVideoLists, driveFileBelongsToDb, planDriveDelete, isDriveUploadSessionUrl, cancelUploadOutcome, mapDriveStatusResponse, videoExpiryText, arDdMm, type EventVideo
 } from './eventVideos';
 
 const NOW = new Date('2026-12-10T12:00:00Z');
@@ -178,8 +178,8 @@ test('cartel de cancelar: sigue abierto solo mientras la subida sigue en curso',
   expect(cancelUploadOutcome({ status: 'retrying' })).toBe('open');
   // Terminó: la fila queda 'done' hasta que termina el lote, después desaparece
   expect(cancelUploadOutcome({ status: 'done' })).toBe('finished');
-  // Ya confirmado por Drive y guardándose: no se puede cancelar
-  expect(cancelUploadOutcome({ status: 'uploading', saving: true })).toBe('finished');
+  // Ya confirmado por Drive y guardándose: no se puede cancelar, pero todavía NO terminó
+  expect(cancelUploadOutcome({ status: 'uploading', saving: true })).toBe('saving');
   // Desapareció sin terminar (cancelVideoUploads, cambio de carpeta): se cierra sin aviso
   expect(cancelUploadOutcome(undefined)).toBe('stopped');
   expect(cancelUploadOutcome({ status: 'error' })).toBe('stopped');
@@ -199,4 +199,13 @@ test('respuesta de Drive a la consulta de estado → respuesta de la API', () =>
   const other = mapDriveStatusResponse(500, null, null);
   expect(other.status).toBe(502);
   expect(other.body).toHaveProperty('error');
+});
+
+test('texto del vencimiento: futuro con fecha, pasado como vencido', () => {
+  expect(videoExpiryText(new Date('2026-12-12T15:00:00Z'), NOW)).toBe('Se borran a partir del 12/12');
+  expect(videoExpiryText(new Date('2026-12-08T15:00:00Z'), NOW)).toBe('Vencido el 08/12: los videos se borran en la limpieza automática diaria');
+  expect(videoExpiryText(NOW, NOW)).toMatch(/^Vencido/);
+  expect(videoExpiryText(new Date('x'), NOW)).toBe('');
+  expect(arDdMm('2026-12-01T02:00:00.000Z')).toBe('30/11');
+  expect(arDdMm('roto')).toBe('');
 });

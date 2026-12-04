@@ -89,11 +89,16 @@ export const GET = withAuth(async (context: AuthContext, req: Request) => {
   }
 });
 
-// PERF: primero los ids con historial (sale del índice, sin leer registros) y
+// PERF: primero los ids con historial (un $group, sin traer los registros) y
 // recién después se leen SOLO los registros de los equipos que ya no existen
 async function listDeleted(db: Db) {
   const [historyIds, existing] = await Promise.all([
-    db.collection(HISTORY).distinct('equipmentId'),
+    // Sin `distinct`: el cliente usa la API estricta v1 (apiStrict) y lo rechaza
+    db
+      .collection(HISTORY)
+      .aggregate<{ _id: unknown }>([{ $group: { _id: '$equipmentId' } }])
+      .toArray()
+      .then((rows) => rows.map((r) => r._id)),
     db.collection('equipment').find({}, { projection: { _id: 1 } }).toArray()
   ]);
   const ids = new Set(existing.map((e: any) => String(e._id)));

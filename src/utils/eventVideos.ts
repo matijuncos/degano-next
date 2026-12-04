@@ -1,6 +1,7 @@
 // Lógica pura de los videos del evento (Google Drive): vencimiento, validación y limpieza.
 import { resolveFileType, isEventFolder } from './uploadRules';
 import { isRental } from './eventKind';
+import { arDay } from './staffLedger';
 
 export const MAX_EVENT_VIDEO_BYTES = 2 * 1024 ** 3;
 // Múltiplo de 256 KiB, lo exige Drive para subida reanudable
@@ -268,9 +269,11 @@ export function isDriveUploadSessionUrl(url: unknown): boolean {
  */
 export function cancelUploadOutcome(
   row: { status: string; saving?: boolean } | undefined
-): 'open' | 'finished' | 'stopped' {
+): 'open' | 'saving' | 'finished' | 'stopped' {
   if (!row) return 'stopped';
-  if (row.status === 'done' || row.saving) return 'finished';
+  if (row.status === 'done') return 'finished';
+  // Drive ya lo tiene y se está guardando en el evento: no se cancela, pero todavía no terminó
+  if (row.saving) return 'saving';
   if (row.status === 'uploading' || row.status === 'retrying') return 'open';
   return 'stopped';
 }
@@ -292,4 +295,19 @@ export function mapDriveStatusResponse(status: number, rangeHeader: string | nul
     return { status: 410, body: { error: 'La subida venció en Drive: volvé a subir el video.' } };
   }
   return { status: 502, body: { error: 'No se pudo consultar el estado de la subida en Drive. Probá de nuevo.' } };
+}
+
+/** Texto del vencimiento para la lista de videos (fecha en hora argentina). */
+/** dd/mm en hora argentina ('' si la fecha no sirve). */
+export function arDdMm(v: string | Date): string {
+  const d = arDay(v);
+  return d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : '';
+}
+
+export function videoExpiryText(expiresAt: Date, now: Date): string {
+  const ddmm = arDdMm(expiresAt);
+  if (!ddmm) return '';
+  return expiresAt.getTime() <= now.getTime()
+    ? `Vencido el ${ddmm}: los videos se borran en la limpieza automática diaria`
+    : `Se borran a partir del ${ddmm}`;
 }

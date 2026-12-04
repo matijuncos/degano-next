@@ -4,17 +4,17 @@ import useSWR, { mutate as globalMutate, preload } from 'swr';
 import { nanoid } from 'nanoid';
 import { Box, Button, Flex, Group, Loader, Modal, Paper, Progress, Stack, Text } from '@mantine/core';
 import { IconDownload, IconTrash, IconUpload, IconVideo, IconX } from '@tabler/icons-react';
-import { cancelUploadOutcome, mergeVideoList, reconcileVideoLists, validateVideoFile, type EventVideo } from '@/utils/eventVideos';
+import { cancelUploadOutcome, mergeVideoList, reconcileVideoLists, validateVideoFile, videoExpiryText, arDdMm, type EventVideo } from '@/utils/eventVideos';
 import { ensureDownloadWorker, videoDownloadHref } from '@/utils/videoDownloadClient';
 import { uploadVideo, xhrDrivePut } from '@/utils/uploadVideo';
 import { jsonApi, UploadFailure } from '@/utils/uploadFile';
 import { processSequentially } from '@/utils/uploadQueue';
-import { arDay } from '@/utils/staffLedger';
 import { ensureUnloadGuard, formatMB, statusText, uploadStore, type PendingUpload } from '@/utils/uploadStore';
 import useNotification from '@/hooks/useNotification';
 import { usePermissions } from '@/hooks/usePermissions';
 
 const finishedText = (name: string) => `«${name}» ya terminó de subirse. Si no lo querés, borralo de la lista.`;
+const savingText = (name: string) => `«${name}» ya se subió y se está guardando en el evento: no se puede cancelar. Si no lo querés, borralo de la lista cuando aparezca.`;
 
 // Subidas en curso, fuera de React: siguen aunque se cambie de pestaña (igual que Archivos).
 const runningKeys = new Set<string>();
@@ -37,11 +37,6 @@ const fetcher = async (url: string): Promise<VideosData> => {
   return data;
 };
 
-// dd/mm en hora argentina
-const ddmm = (v: string | Date) => {
-  const d = arDay(v);
-  return d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : '';
-};
 
 /** Clave SWR de la lista de videos de una carpeta (todos los estados). */
 export const eventVideosKey = swrKey;
@@ -147,23 +142,25 @@ async function runBatch(key: string, folderId: string, notify: (o: any) => void)
           });
           await addVideo(folderId, video);
           uploadStore.update(key, p.id, { status: 'done', loaded: p.file.size, saving: false });
-          return finishedNoticed.has(p.id);
+          return p.id;
         } catch (error) {
           const aborted = ctrl.signal.aborted || (error as any)?.name === 'AbortError';
           const message = aborted ? 'Cancelado' : error instanceof Error ? error.message : 'Error al subir el video';
+          finishedNoticed.delete(p.id);
           if (aborted) uploadStore.remove(key, p.id);
           else uploadStore.update(key, p.id, { status: 'error', message, saving: false });
           throw aborted ? new UploadFailure('aborted', p.file.name) : error;
         } finally {
           controllers.delete(p.id);
           lastProgress.delete(p.id);
-          finishedNoticed.delete(p.id);
         }
       });
       for (const r of results) {
-        // Ya avisado por el cartel de cancelar: no se cuenta para el aviso "Video subido"
+        // Ya avisado por el cartel de cancelar (aunque haya sido después de terminar,
+        // mientras la fila seguía en la lista): no se cuenta para el aviso "Video subido"
         if (r.ok) {
-          if (!r.value) ok++;
+          if (finishedNoticed.has(r.value)) finishedNoticed.delete(r.value);
+          else ok++;
         }
         else if ((r.error as any)?.reason !== 'aborted') {
           failed++;
@@ -272,6 +269,8 @@ export default function EventVideos({ folderId, ensureFolderId, expiresAt, initi
   useEffect(() => {
     if (!toCancel || cancelOutcome === 'open') return;
     if (cancelOutcome === 'finished') noticeFinished(toCancel, notify);
+    // Guardándose: se avisa sin marcarlo como avisado, así llega "Video subido" (o el error) cuando termina
+    else if (cancelOutcome === 'saving') notify({ message: savingText(toCancel.file.name) });
     setToCancel(null);
   }, [cancelOutcome, toCancel, notify]);
 
@@ -281,6 +280,7 @@ export default function EventVideos({ folderId, ensureFolderId, expiresAt, initi
     const outcome = cancelUploadOutcome(uploadStore.get(key).find((p) => p.id === toCancel.id));
     if (outcome === 'open') dropUpload(toCancel);
     else if (outcome === 'finished') noticeFinished(toCancel, notify);
+    else if (outcome === 'saving') notify({ message: savingText(toCancel.file.name) });
     setToCancel(null);
   };
 
@@ -322,7 +322,7 @@ export default function EventVideos({ folderId, ensureFolderId, expiresAt, initi
       </Group>
       {expiresAt && (
         <Text size='sm' c='dimmed' mb='sm'>
-          Se borran a partir del {ddmm(expiresAt)}
+          {videoExpiryText(expiresAt, new Date())}
         </Text>
       )}
 
@@ -445,7 +445,7 @@ export default function EventVideos({ folderId, ensureFolderId, expiresAt, initi
         <Stack gap={2} mt='sm'>
           {removed.map((v) => (
             <Text key={v._id} size='xs' c='dimmed'>
-              {v.name} — eliminado el {v.deletedAt ? ddmm(v.deletedAt) : ''}
+              {v.name} — eliminado el {v.deletedAt ? arDdMm(v.deletedAt) : ''}
               {v.deleteReason === 'manual' ? ' (a mano)' : ''}
             </Text>
           ))}
