@@ -2399,6 +2399,7 @@ const EventPageContent = () => {
       folderId={eventForFiles.folderId}
       ensureFolderId={ensureVideoFolderId}
       expiresAt={videoExpiresAt(eventForFiles)}
+      initialVideos={eventForFiles.videos}
     />
   ) : null;
 

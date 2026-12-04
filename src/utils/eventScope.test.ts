@@ -62,4 +62,8 @@ describe('withoutFileFields', () => {
     expect(withoutFileFields(body)).toEqual({ _id: 'e1', type: 'Boda' });
     expect(body.files).toEqual([]); // no muta
   });
+
+  it('tampoco toma los videos (se manejan por /api/eventVideos)', () => {
+    expect(withoutFileFields({ _id: 'x', videos: [1], files: [], type: 'Boda' })).toEqual({ _id: 'x', type: 'Boda' });
+  });
 });

@@ -13,12 +13,15 @@ export function eventForPage<T extends { _id?: any }>(selected: T | null | undef
 export type FileListField = 'files' | 'musicFiles';
 
 /**
- * updateEvent no toma `files`, `musicFiles` ni `folderId` del cuerpo: los
- * archivos cambian solo por /api/eventFiles (de a uno, en el servidor). Así una
- * copia vieja del evento (ej. `{...selectedEvent, ...}`) no pisa una subida.
+ * updateEvent no toma `files`, `musicFiles`, `folderId` ni `videos` del cuerpo:
+ * los archivos cambian solo por /api/eventFiles (de a uno, en el servidor) y los
+ * videos viven en su colección (/api/eventVideos; getEvent los agrega al leer).
+ * Así una copia vieja del evento (ej. `{...selectedEvent, ...}`) no pisa una subida.
  */
-export function withoutFileFields<T extends Record<string, any>>(body: T): Omit<T, 'files' | 'musicFiles' | 'folderId'> {
-  const { files: _f, musicFiles: _m, folderId: _d, ...rest } = body;
+export function withoutFileFields<T extends Record<string, any>>(
+  body: T
+): Omit<T, 'files' | 'musicFiles' | 'folderId' | 'videos'> {
+  const { files: _f, musicFiles: _m, folderId: _d, videos: _v, ...rest } = body;
   return rest;
 }
 

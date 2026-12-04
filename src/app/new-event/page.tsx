@@ -23,7 +23,7 @@ import { isValidMapsUrl } from '@/utils/mapsUtils';
 import { Tabs, Button, Text, Center, Alert, Group, CloseButton, Badge } from '@mantine/core';
 import { IconDeviceFloppy } from '@tabler/icons-react';
 import { nanoid } from 'nanoid';
-import { mutate } from 'swr';
+import { mutate, useSWRConfig } from 'swr';
 import { usePermissions } from '@/hooks/usePermissions';
 import { useEventDraft } from '@/hooks/useEventDraft';
 import { draftAgeLabel, hasDraftContent } from '@/utils/eventDraft';
@@ -33,6 +33,14 @@ import RentalBadge from '@/components/EventKindChooser/RentalBadge';
 import { fileInFolder, withFileList, type FileListField } from '@/utils/eventScope';
 import { applyOpToForm, mergeFinishedFiles, overlayFileLists, pickAbandonedFolder, type FileOp } from '@/utils/eventFileAppend';
 import { uploadStore } from '@/utils/uploadStore';
+import EventVideos, {
+  cancelVideoUploads,
+  eventVideosKey,
+  fetchEventVideos,
+  preloadEventVideos,
+  removeEventVideo
+} from '@/components/EventVideos/EventVideos';
+import { videoExpiresAt, type EventVideo } from '@/utils/eventVideos';
 import {
   EventKind,
   canChangeKind,
@@ -50,6 +58,8 @@ import {
 // volver a apretar Finalizar con seguridad.
 const RETRY_SAFE_MSG =
   'No se pudo confirmar la creación del evento. Volvé a apretar Finalizar: si ya se había creado, no se va a duplicar.';
+
+const NO_VIDEOS: EventVideo[] = [];
 
 const NewEventPage = () => {
   const {
@@ -73,6 +83,10 @@ const NewEventPage = () => {
 
   // Ref para mantener los datos del formulario actual sin causar re-renders
   const currentFormDataRef = useRef<EventModel>(event);
+  // Carpetas recién generadas en esta página: no pueden tener videos de antes
+  // (los que se suban acá entran a la caché), así que no se piden al servidor
+  const freshFoldersRef = useRef(new Set<string>(event.folderId ? [event.folderId] : []));
+  const { cache: swrCache } = useSWRConfig();
 
   // ── Borrador: si se vuelve atrás / se cierra la pestaña por error, no se
   // pierde lo cargado. Se guarda TODO en el navegador (por usuario) con refs,
@@ -217,6 +231,25 @@ const NewEventPage = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.sub]);
 
+  // Videos de la carpeta del formulario (borrador recuperado o carpeta adoptada):
+  // se precargan para que la pestaña Archivos los muestre sin esperar
+  useEffect(() => {
+    const folderId = event.folderId;
+    if (!draftReady || !folderId || kind === 'alquiler' || freshFoldersRef.current.has(folderId)) return;
+    preloadEventVideos(folderId).catch(() => {});
+  }, [draftReady, event.folderId, kind]);
+
+  /** Videos activos ya subidos a la carpeta del formulario (caché si está; si no, se piden). */
+  const activeFolderVideos = async (folderId: string): Promise<EventVideo[]> => {
+    const cached = swrCache.get(eventVideosKey(folderId))?.data as { videos: EventVideo[] } | undefined;
+    const list = cached
+      ? cached.videos
+      : freshFoldersRef.current.has(folderId)
+        ? []
+        : (await fetchEventVideos(folderId)).videos;
+    return (list ?? []).filter((v) => v.status === 'active');
+  };
+
   // Cambio de tab: guardar también en qué tab están
   useEffect(() => {
     if (draftReady) saveDraft(currentFormDataRef.current, formState);
@@ -232,9 +265,14 @@ const NewEventPage = () => {
     });
     if (!ok) return;
     // Lo elegido y no subido de este evento también se descarta
-    if (currentFormDataRef.current?.folderId) uploadStore.clearFor(currentFormDataRef.current.folderId);
+    const oldFolder = currentFormDataRef.current?.folderId;
+    if (oldFolder) {
+      cancelVideoUploads(oldFolder);
+      uploadStore.clearFor(oldFolder);
+    }
     draft.clear();
     const fresh: EventModel = { ...INITIAL_EVENT_STATE, folderId: `evt-${nanoid()}` };
+    freshFoldersRef.current.add(fresh.folderId!);
     fileListsRef.current = {};
     currentFormDataRef.current = fresh;
     pristineRef.current = fresh;
@@ -351,16 +389,48 @@ const NewEventPage = () => {
     let base: EventModel = data;
     if (next === 'alquiler' && kind !== 'alquiler') {
       const hidden = hasRentalHiddenData(data as any);
-      if (hidden.any) {
+      // Un alquiler no lleva videos: los ya subidos a la carpeta del formulario se borran
+      let videos: EventVideo[] = [];
+      if (data.folderId) {
+        try {
+          videos = await activeFolderVideos(data.folderId);
+        } catch (e: any) {
+          notify({ type: 'defaultError', message: `No se pudieron revisar los videos: ${e?.message || 'error'}` });
+          return;
+        }
+      }
+      if (hidden.any || videos.length) {
         const ownCount = hidden.files.filter((f) => fileInFolder(f.url, data.folderId)).length;
+        const videosText = videos.length === 1 ? '1 video' : `${videos.length} videos`;
+        const toDeleteText = ownCount
+          ? ` Los ${ownCount} archivos subidos${videos.length ? ` y ${videosText}` : ''} se borran.`
+          : videos.length
+            ? ` ${videos.length === 1 ? 'El video subido se borra' : `Los ${videosText} subidos se borran`}.`
+            : '';
         const ok = await confirm({
           title: '¿Pasar a alquiler?',
           message:
             'Lo cargado en Show, Música, Timing, Archivos y los horarios de iglesia / civil no se va a guardar en un alquiler.' +
-            (ownCount ? ` Los ${ownCount} archivos subidos se borran.` : ''),
+            toDeleteText,
           confirmLabel: 'Pasar a alquiler'
         });
         if (!ok) return;
+        // Primero los videos: si alguno falla no se cambia el tipo ni se toca nada más
+        const videoErrors: string[] = [];
+        for (const v of videos) {
+          try {
+            await removeEventVideo(data.folderId!, v._id);
+          } catch (e: any) {
+            videoErrors.push(`${v.name}: ${e?.message || 'error'}`);
+          }
+        }
+        if (videoErrors.length) {
+          notify({
+            type: 'defaultError',
+            message: `No se pudieron borrar ${videoErrors.length} videos (${videoErrors.join('; ')}). Probá de nuevo o borralos desde Archivos.`
+          });
+          return;
+        }
         const { deleted, failed } = await deleteOwnFiles(hidden.files, data.folderId, (url) =>
           fetch('/api/deleteFromS3', {
             method: 'POST',
@@ -400,6 +470,7 @@ const NewEventPage = () => {
           }).catch(() => {});
         }
       });
+      cancelVideoUploads(data.folderId);
       uploadStore.clearFor(data.folderId);
     }
     const updated: EventModel = withKind(base, next);
@@ -492,7 +563,10 @@ const NewEventPage = () => {
       draft.finish();
       setRestoredAt(null);
       addEventToList(data.event);
-      if (folderId) uploadStore.clearFor(folderId);
+      if (folderId) {
+        cancelVideoUploads(folderId);
+        uploadStore.clearFor(folderId);
+      }
       // Desde acá el formulario ES el evento creado: los cambios de archivos
       // (pestaña Archivos / Música) se aplican sobre él (onFileOp)
       currentFormDataRef.current = data.event;
@@ -639,6 +713,19 @@ const NewEventPage = () => {
               event={event}
               onEventUpdated={(ev) => onFileListChange('files', ev.files || [], ev.folderId)}
               onFileOp={onFileOp}
+            />
+            {/* Videos (Drive): carpeta del formulario, nunca la del "seleccionado".
+                Se pueden subir antes de finalizar; quedan atados por la carpeta */}
+            <EventVideos
+              folderId={event.folderId}
+              ensureFolderId={async () => {
+                const folderId = currentFormDataRef.current?.folderId;
+                if (!folderId) throw new Error('No se pudo preparar la carpeta del evento');
+                return folderId;
+              }}
+              expiresAt={videoExpiresAt(event)}
+              // Carpeta recién generada: no hay videos de antes (0 requests)
+              initialVideos={event.folderId && freshFoldersRef.current.has(event.folderId) ? NO_VIDEOS : undefined}
             />
             <div
               style={{

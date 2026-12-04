@@ -4,6 +4,7 @@ import clientPromise, { DB_NAME } from '@/lib/mongodb';
 import { NextRequest, NextResponse } from 'next/server';
 import { withAuth, AuthContext } from '@/lib/withAuth';
 import { sanitizeEventForRole } from '@/lib/sanitizeEvent';
+import { listVideos } from '@/lib/eventVideosServer';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,6 +29,10 @@ export const GET = withAuth(async (context: AuthContext, req: NextRequest) => {
     if (!event) {
       return NextResponse.json({ error: 'Event not found' }, { status: 404 });
     }
+
+    // Videos del evento (Drive, colección aparte): van en la misma respuesta
+    // para que la página y el drawer no hagan otra request. Sin carpeta = sin videos.
+    event.videos = typeof event.folderId === 'string' && event.folderId ? await listVideos(db, event.folderId) : [];
 
     // Ofuscar datos sensibles según permisos (misma regla en todas las respuestas)
     const filteredEvent = sanitizeEventForRole(event, context.role);

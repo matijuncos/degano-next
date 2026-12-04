@@ -1,4 +1,5 @@
 import type { EquipmentChangeNotice } from '@/utils/dateChangeConflicts';
+import type { EventVideo } from '@/utils/eventVideos';
 import { NewEquipment } from '@/components/equipmentStockTable/types';
 import { ReactNode } from 'react';
 
@@ -158,6 +159,9 @@ export interface EventModel {
   // Identificador único para la "carpeta" (prefijo) de archivos en S3.
   // Independiente del _id: se genera al crear el evento y nunca cambia.
   folderId?: string;
+  // Videos del evento (Drive). NO se guardan en el evento: /api/getEvent los
+  // agrega al leer desde la colección event_videos (todos los estados).
+  videos?: EventVideo[];
   // Número de remito asignado (formato "0001 - 00000097"). Se genera una vez
   // por evento vía /api/remitoNumber y se reutiliza en cada impresión.
   remitoNumber?: string;

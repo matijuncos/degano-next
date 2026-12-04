@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import useSWR, { mutate as globalMutate } from 'swr';
+import useSWR, { mutate as globalMutate, preload } from 'swr';
 import { nanoid } from 'nanoid';
 import { Box, Button, Flex, Group, Loader, Modal, Paper, Progress, Stack, Text } from '@mantine/core';
 import { IconDownload, IconTrash, IconUpload, IconVideo, IconX } from '@tabler/icons-react';
@@ -34,6 +34,51 @@ const ddmm = (v: string | Date) => {
   const d = arDay(v);
   return d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : '';
 };
+
+/** Clave SWR de la lista de videos de una carpeta (todos los estados). */
+export const eventVideosKey = swrKey;
+
+/** Pide la lista de videos de una carpeta (error con el mensaje real del servidor). */
+export const fetchEventVideos = (folderId: string) => fetcher(swrKey(folderId));
+
+/** Precarga la lista (ej. Nuevo evento con borrador: al abrir Archivos ya está). */
+export const preloadEventVideos = (folderId: string) => preload(swrKey(folderId), fetcher);
+
+/** Borra un video (Drive + registro) y lo marca borrado en la caché. Tira error con el motivo real. */
+export async function removeEventVideo(folderId: string, id: string): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch('/api/eventVideos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'remove', id })
+    });
+  } catch {
+    throw new Error('Sin conexión');
+  }
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body?.error || `Error ${res.status}`);
+  await globalMutate(
+    swrKey(folderId),
+    (cur?: VideosData) => ({
+      videos: (cur?.videos ?? []).map((v) =>
+        v._id === id ? { ...v, status: 'deleted' as const, deletedAt: new Date().toISOString(), deleteReason: 'manual' as const } : v
+      )
+    }),
+    { revalidate: false }
+  );
+}
+
+/**
+ * Corta las subidas de videos de la carpeta y saca sus filas. Llamarla ANTES de
+ * `uploadStore.clearFor(folderId)`: clearFor borra las filas pero no aborta las
+ * subidas en curso (seguirían subiendo sin verse).
+ */
+export function cancelVideoUploads(folderId: string): void {
+  const key = `${folderId}|videos`;
+  uploadStore.get(key).forEach((p) => controllers.get(p.id)?.abort());
+  uploadStore.removeWhere(key, () => true);
+}
 
 const addVideo = (folderId: string, video: EventVideo) =>
   globalMutate(
@@ -194,27 +239,11 @@ export default function EventVideos({ folderId, ensureFolderId, expiresAt, initi
     if (!toDelete || !folderId) return;
     setDeleting(true);
     try {
-      const res = await fetch('/api/eventVideos', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'remove', id: toDelete._id })
-      });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body?.error || `Error ${res.status}`);
-      const id = toDelete._id;
-      await globalMutate(
-        swrKey(folderId),
-        (cur?: VideosData) => ({
-          videos: (cur?.videos ?? []).map((v) =>
-            v._id === id ? { ...v, status: 'deleted' as const, deletedAt: new Date().toISOString(), deleteReason: 'manual' as const } : v
-          )
-        }),
-        { revalidate: false }
-      );
+      await removeEventVideo(folderId, toDelete._id);
       notify({ message: 'Video eliminado' });
       setToDelete(null);
     } catch (e: any) {
-      notify({ type: 'defaultError', message: e?.message === 'Failed to fetch' ? 'Sin conexión' : e?.message || 'No se pudo borrar el video' });
+      notify({ type: 'defaultError', message: e?.message || 'No se pudo borrar el video' });
     } finally {
       setDeleting(false);
     }

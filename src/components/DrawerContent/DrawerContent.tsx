@@ -48,6 +48,8 @@ import { usePermissions } from '@/hooks/usePermissions';
 import { obfuscatePhone } from '@/utils/roleUtils';
 import { isRental } from '@/utils/eventKind';
 import EquipmentChangeNotice from '@/components/EquipmentChangeNotice/EquipmentChangeNotice';
+import EventVideos from '@/components/EventVideos/EventVideos';
+import { videoExpiresAt } from '@/utils/eventVideos';
 
 interface FileItem {
   url: string;
@@ -73,6 +75,8 @@ const DrawerContent = () => {
   const files: FileItem[] = selectedEvent?.files || [];
   // Alquiler: sin Show ni Archivos (ver utils/eventKind)
   const rental = isRental(selectedEvent);
+  // Videos: vienen en el mismo /api/getEvent con el que el calendario llena el drawer (0 requests extra)
+  const hasActiveVideos = !!selectedEvent?.folderId && (selectedEvent.videos ?? []).some((v) => v.status === 'active');
   const [isStaffModalOpen, setIsStaffModalOpen] = useState(false);
   const [selectedEmployee, setSelectedEmployee] = useState<string | null>(null);
   // Roles en ESTE evento (los que muestra y cobra Cobros STAFF). Se precargan
@@ -993,6 +997,16 @@ const DrawerContent = () => {
             <Text size='sm' c='dimmed'>
               No hay archivos adjuntos
             </Text>
+          )}
+          {hasActiveVideos && (
+            <EventVideos
+              readOnly
+              folderId={selectedEvent!.folderId}
+              initialVideos={selectedEvent!.videos}
+              expiresAt={videoExpiresAt(selectedEvent!)}
+              // Solo lectura: nunca sube, así que nunca pide carpeta
+              ensureFolderId={async () => selectedEvent!.folderId!}
+            />
           )}
         </Box>
 
