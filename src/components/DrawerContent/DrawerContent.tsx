@@ -77,7 +77,9 @@ const DrawerContent = () => {
   // Alquiler: sin Show ni Archivos (ver utils/eventKind)
   const rental = isRental(selectedEvent);
   // Videos: vienen en el mismo /api/getEvent con el que el calendario llena el drawer (0 requests extra)
-  const hasActiveVideos = !!selectedEvent?.folderId && (selectedEvent.videos ?? []).some((v) => v.status === 'active');
+  // Alquiler: sin videos
+  const hasActiveVideos =
+    !rental && !!selectedEvent?.folderId && (selectedEvent.videos ?? []).some((v) => v.status === 'active');
   const [isStaffModalOpen, setIsStaffModalOpen] = useState(false);
   const [selectedEmployee, setSelectedEmployee] = useState<string | null>(null);
   // Roles en ESTE evento (los que muestra y cobra Cobros STAFF). Se precargan

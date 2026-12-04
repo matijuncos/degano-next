@@ -431,7 +431,7 @@ const NewEventPage = () => {
         if (videoErrors.length) {
           notify({
             type: 'defaultError',
-            message: `No se pudieron borrar ${videoErrors.length} videos (${videoErrors.join('; ')}). Probá de nuevo o borralos desde Archivos.`
+            message: `No se pudieron borrar ${videoErrors.length} ${videoErrors.length === 1 ? 'video' : 'videos'} (${videoErrors.join('; ')}). Probá de nuevo o borralos desde Archivos.`
           });
           return;
         }

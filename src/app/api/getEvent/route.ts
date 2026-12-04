@@ -32,7 +32,16 @@ export const GET = withAuth(async (context: AuthContext, req: NextRequest) => {
 
     // Videos del evento (Drive, colección aparte): van en la misma respuesta
     // para que la página y el drawer no hagan otra request. Sin carpeta = sin videos.
-    event.videos = typeof event.folderId === 'string' && event.folderId ? await listVideos(db, event.folderId) : [];
+    // Si falla, el evento carga igual sin `videos` y el componente pide su propia lista.
+    if (typeof event.folderId === 'string' && event.folderId) {
+      try {
+        event.videos = await listVideos(db, event.folderId);
+      } catch (e) {
+        console.error('getEvent: no se pudieron cargar los videos:', (e as Error).message);
+      }
+    } else {
+      event.videos = [];
+    }
 
     // Ofuscar datos sensibles según permisos (misma regla en todas las respuestas)
     const filteredEvent = sanitizeEventForRole(event, context.role);

@@ -16,7 +16,7 @@ export type DrivePutFn = (
   signal: AbortSignal
 ) => Promise<DrivePutResult>;
 
-/** Fallas seguidas sin avanzar que se toleran (~45 s de corte: 1+3+6*6 s). */
+/** Fallas seguidas sin avanzar que se toleran (~34 s de esperas en total: 1+3+5×6 s). */
 export const VIDEO_MAX_STALLS = 8;
 
 const abortError = () => {
