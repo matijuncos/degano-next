@@ -324,8 +324,8 @@ export default function EventVideos({ folderId, ensureFolderId, expiresAt, initi
               <Group gap='xs' wrap='nowrap'>
                 <Button
                   component='a'
+                  // Sin atributo download: Chrome saltea el service worker y baja con el código como nombre
                   href={videoDownloadHref(v)}
-                  download={v.name}
                   size='xs'
                   variant='light'
                   leftSection={<IconDownload size={14} />}
