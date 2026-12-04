@@ -22,7 +22,13 @@ Fecha: 2026-12-03. Decisiones de Juan + acordadas con el usuario.
    Los borrados quedan como registro ("Video X eliminado el …").
 2. **Vencimiento calculado al leer, nunca guardado:** `fin del evento (endDate, o date si no hay) + 72 h`. Cambiar la fecha del evento mueve el borrado sin sincronizar nada. Fechas como string ISO o `Date`.
 3. **Subida directa navegador → Google** (subida retomable de Drive): el servidor abre la sesión (control de permiso, tipo, tamaño, espacio libre, evento vencido) mandando el `Origin` del navegador para que el PUT tenga CORS; el navegador sube partes de 16 MiB en orden, retoma desde lo recibido (consulta `Content-Range: bytes */total`). Después `attach`: el servidor verifica el archivo en Drive (marca `appProperties`, tamaño, tipo), lo hace "cualquiera con el link (lector)" y lo inserta en `event_videos` (idempotente por `fileId`). Nada pasa por Vercel.
-4. **Descarga directa desde Google:** `https://drive.usercontent.google.com/download?id=<fileId>&export=download&confirm=t` (`confirm=t` saltea la página de virus). Se abre sin salir de la app (Google responde como descarga). En Drive el archivo lleva el nombre original. Plan B aceptado: si Google muestra su página, se toca "Descargar de todos modos".
+4. **Descarga directa desde Google, con nombre real (cambio tras la prueba del 2026-12-04):**
+   - `drive.usercontent.google.com/...&confirm=t` NO sirve: con sesión de Google abierta en el navegador (lo normal) muestra la pantalla "no se pudo analizar" y saca de la app.
+   - Se usa la API: `https://www.googleapis.com/drive/v3/files/<fileId>?alt=media&key=<NEXT_PUBLIC_GAPICONFIG_APIKEY>`. Ignora la sesión, nunca muestra esa pantalla y tiene CORS. Responde sin nombre de archivo.
+   - Un **service worker** (`public/descargas/sw.js`, scope `/descargas/`) atiende `/descargas/video/<fileId>/<nombre>?s=<tamaño>`, trae el video de la API (Range incluido) y lo devuelve con `Content-Disposition` con el nombre real. Los bytes van navegador ↔ Google, nunca por Vercel.
+   - El botón es un link común **sin atributo `download`** (con él, Chrome saltea el service worker).
+   - Respaldo sin service worker (primera visita, http por IP, navegador sin soporte): la ruta `src/app/descargas/video/[fileId]/[name]` redirige a la API (baja con el código como nombre, sin pantalla de Google).
+   - Probado en Chromium contra el server local con 2 GB: nombre real y sin salir de la página. Falta Safari/Firefox e iPhone (necesita https: preview).
    - **Por qué no por Vercel:** Hobby tiene 10 GB/mes de Fast Origin Transfer y al pasarse pausa TODA la app (503) hasta 30 días.
 5. **Borrado:** primero `status:'deleted'` en Mongo, después `files.delete` definitivo en Drive (sin papelera). Si Drive falla, queda sin `driveDeletedAt` y el cron reintenta.
 6. **Cron diario de Vercel** (`/api/cron/eventVideos`, 09:00 UTC = 06:00 AR, protegido con `CRON_SECRET`):

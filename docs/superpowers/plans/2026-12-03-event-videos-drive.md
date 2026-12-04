@@ -17,7 +17,7 @@
 - Credenciales: `NEXT_PUBLIC_GAPICONFIG_CLIENTID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` (ya existen, quedan como variables de entorno comunes). Nueva: `CRON_SECRET`. Nunca imprimir ni loguear credenciales ni tokens.
 - `MAX_EVENT_VIDEO_BYTES = 2 * 1024 ** 3`; `VIDEO_CHUNK_BYTES = 16 * 1024 ** 2` (múltiplo de 256 KiB, lo exige Drive); `VIDEO_EXPIRY_MS = 72 h`; `ORPHAN_GRACE_MS = 48 h`; `DRIVE_FREE_MARGIN_BYTES = 200 * 1024 ** 2`.
 - Marca en Drive: `appProperties: { kind: 'event-video', folderId }`.
-- Link de descarga: `https://drive.usercontent.google.com/download?id=<fileId>&export=download&confirm=t`.
+- Descarga: service worker `/descargas/video/<fileId>/<nombre>?s=<tamaño>` → API `https://www.googleapis.com/drive/v3/files/<fileId>?alt=media&key=<API_KEY>` (ver spec, punto 4).
 - Permisos: GET/listar `withAuth` (todos); `start`/`attach` `canUploadFiles`; `remove` `canDeleteFiles`.
 - Base: `DB_NAME` de `@/lib/mongodb`, nunca `'degano-app'`. En local escribe a QA (confirmar `MONGODB_DB` antes de probar). Drive es el MISMO en QA y prod: en pruebas borrar solo videos de prueba.
 - Regla 10: los componentes reciben el evento/carpeta por props, nunca `selectedEvent` a ciegas.
