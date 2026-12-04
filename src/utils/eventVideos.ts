@@ -262,11 +262,34 @@ export function isDriveUploadSessionUrl(url: unknown): boolean {
 
 /**
  * Qué hacer con el cartel "Cancelar subida" según la fila VIVA del uploadStore:
- * 'open' = sigue subiendo (se puede cancelar); 'finished' = ya terminó (fila 'done' o ya
- * quitada al cerrar el lote: el video quedó guardado); 'stopped' = falló o volvió a espera.
+ * 'open' = sigue subiendo (se puede cancelar); 'finished' = Drive ya tiene el archivo y se está
+ * guardando (`saving`) o ya se guardó ('done'); 'stopped' = falló, volvió a espera o la fila
+ * desapareció sin terminar (cancelVideoUploads, cambio de carpeta).
  */
-export function cancelUploadOutcome(row: { status: string } | undefined): 'open' | 'finished' | 'stopped' {
-  if (!row || row.status === 'done') return 'finished';
+export function cancelUploadOutcome(
+  row: { status: string; saving?: boolean } | undefined
+): 'open' | 'finished' | 'stopped' {
+  if (!row) return 'stopped';
+  if (row.status === 'done' || row.saving) return 'finished';
   if (row.status === 'uploading' || row.status === 'retrying') return 'open';
   return 'stopped';
+}
+
+export type DriveStatusMapped = {
+  status: number;
+  body: { offset: number } | { done: true; fileId: string } | { error: string };
+};
+
+/** Respuesta de Drive a la consulta de estado de la sesión reanudable → respuesta de /api/eventVideos. */
+export function mapDriveStatusResponse(status: number, rangeHeader: string | null, json: any): DriveStatusMapped {
+  if (status === 308) return { status: 200, body: { offset: offsetFromRange(rangeHeader) } };
+  if (status === 200 || status === 201) {
+    const id = json?.id;
+    if (typeof id === 'string' && id) return { status: 200, body: { done: true, fileId: id } };
+    return { status: 502, body: { error: 'Drive no devolvió el archivo subido. Probá de nuevo.' } };
+  }
+  if (status === 404 || status === 410) {
+    return { status: 410, body: { error: 'La subida venció en Drive: volvé a subir el video.' } };
+  }
+  return { status: 502, body: { error: 'No se pudo consultar el estado de la subida en Drive. Probá de nuevo.' } };
 }

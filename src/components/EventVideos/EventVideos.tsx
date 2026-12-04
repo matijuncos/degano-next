@@ -20,6 +20,12 @@ const finishedText = (name: string) => `«${name}» ya terminó de subirse. Si n
 const runningKeys = new Set<string>();
 const controllers = new Map<string, AbortController>();
 const lastProgress = new Map<string, number>();
+// Subidas que el cartel de cancelar ya avisó como terminadas: no se repite "Video subido"
+const finishedNoticed = new Set<string>();
+const noticeFinished = (p: PendingUpload, notify: (o: any) => void) => {
+  finishedNoticed.add(p.id);
+  notify({ message: finishedText(p.file.name) });
+};
 
 type VideosData = { videos: EventVideo[] };
 const swrKey = (folderId: string) => `/api/eventVideos?folderId=${folderId}`;
@@ -135,23 +141,30 @@ async function runBatch(key: string, folderId: string, notify: (o: any) => void)
             onRetry: () => {
               const cur = uploadStore.get(key).find((x) => x.id === p.id);
               uploadStore.update(key, p.id, { retries: (cur?.retries || 0) + 1 });
-            }
+            },
+            // Drive ya lo tiene: desde acá se guarda en el evento y no se puede cancelar
+            onSaving: () => uploadStore.update(key, p.id, { saving: true })
           });
           await addVideo(folderId, video);
-          uploadStore.update(key, p.id, { status: 'done', loaded: p.file.size });
+          uploadStore.update(key, p.id, { status: 'done', loaded: p.file.size, saving: false });
+          return finishedNoticed.has(p.id);
         } catch (error) {
           const aborted = ctrl.signal.aborted || (error as any)?.name === 'AbortError';
           const message = aborted ? 'Cancelado' : error instanceof Error ? error.message : 'Error al subir el video';
           if (aborted) uploadStore.remove(key, p.id);
-          else uploadStore.update(key, p.id, { status: 'error', message });
+          else uploadStore.update(key, p.id, { status: 'error', message, saving: false });
           throw aborted ? new UploadFailure('aborted', p.file.name) : error;
         } finally {
           controllers.delete(p.id);
           lastProgress.delete(p.id);
+          finishedNoticed.delete(p.id);
         }
       });
       for (const r of results) {
-        if (r.ok) ok++;
+        // Ya avisado por el cartel de cancelar: no se cuenta para el aviso "Video subido"
+        if (r.ok) {
+          if (!r.value) ok++;
+        }
         else if ((r.error as any)?.reason !== 'aborted') {
           failed++;
           lastError = (r.error as Error)?.message || '';
@@ -258,7 +271,7 @@ export default function EventVideos({ folderId, ensureFolderId, expiresAt, initi
   const cancelOutcome = toCancel ? cancelUploadOutcome(pending.find((p) => p.id === toCancel.id)) : 'open';
   useEffect(() => {
     if (!toCancel || cancelOutcome === 'open') return;
-    if (cancelOutcome === 'finished') notify({ message: finishedText(toCancel.file.name) });
+    if (cancelOutcome === 'finished') noticeFinished(toCancel, notify);
     setToCancel(null);
   }, [cancelOutcome, toCancel, notify]);
 
@@ -267,7 +280,7 @@ export default function EventVideos({ folderId, ensureFolderId, expiresAt, initi
     // Se decide con el estado de ESTE momento: solo se aborta si sigue subiendo
     const outcome = cancelUploadOutcome(uploadStore.get(key).find((p) => p.id === toCancel.id));
     if (outcome === 'open') dropUpload(toCancel);
-    else if (outcome === 'finished') notify({ message: finishedText(toCancel.file.name) });
+    else if (outcome === 'finished') noticeFinished(toCancel, notify);
     setToCancel(null);
   };
 
@@ -348,7 +361,13 @@ export default function EventVideos({ folderId, ensureFolderId, expiresAt, initi
                     {p.file.name}
                   </Text>
                   <Text size='xs' c={p.status === 'error' ? 'red' : 'dimmed'}>
-                    {p.status === 'error' ? p.message : p.status === 'pending' ? `En espera · ${formatMB(p.file.size)}` : statusText(p)}
+                    {p.status === 'error'
+                      ? p.message
+                      : p.status === 'pending'
+                        ? `En espera · ${formatMB(p.file.size)}`
+                        : p.saving
+                          ? 'Guardando…'
+                          : statusText(p)}
                   </Text>
                 </Box>
                 <Group gap={4} wrap='nowrap'>
@@ -357,9 +376,11 @@ export default function EventVideos({ folderId, ensureFolderId, expiresAt, initi
                       Reintentar
                     </Button>
                   )}
-                  <Button size='compact-xs' variant='subtle' color='gray' onClick={() => cancelOrDismiss(p)} aria-label='Quitar'>
-                    <IconX size={14} />
-                  </Button>
+                  {!p.saving && (
+                    <Button size='compact-xs' variant='subtle' color='gray' onClick={() => cancelOrDismiss(p)} aria-label='Quitar'>
+                      <IconX size={14} />
+                    </Button>
+                  )}
                 </Group>
               </Flex>
               {(p.status === 'uploading' || p.status === 'retrying') && (

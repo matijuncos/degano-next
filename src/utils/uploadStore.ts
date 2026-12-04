@@ -13,6 +13,8 @@ export interface PendingUpload {
   retries?: number;
   /** Ya está en S3: si falló el guardado en el evento, reintentar solo guarda */
   saved?: { url: string; name: string; mimeType: string; uploadedAt: string };
+  /** Video: Drive ya tiene el archivo y se está registrando en el evento (no se puede cancelar) */
+  saving?: boolean;
 }
 
 export const needsUpload = (p: PendingUpload) => !p.saved;

@@ -180,4 +180,51 @@ describe('uploadVideo', () => {
     await expect(run(api, put)).rejects.toBeInstanceOf(UploadHttpError);
     expect(calls.filter((c) => c.body.action === 'status')).toHaveLength(VIDEO_MAX_STALLS - 1);
   });
+
+  it('Drive confirmó el archivo: avisa onSaving antes del attach', async () => {
+    const order: string[] = [];
+    const { api } = fakeApi(() => {
+      order.push('attach');
+      return { video: VIDEO };
+    });
+    const put = vi.fn<DrivePutFn>().mockResolvedValue(r(200, null, { id: 'F1' }));
+    await run(api, put, { onSaving: () => order.push('saving') }, fakeFile('v.mp4', 10 * MB));
+    expect(order).toEqual(['saving', 'attach']);
+  });
+
+  it('cancelado mientras se consultaba el estado: no registra aunque Drive diga done', async () => {
+    const ctrl = new AbortController();
+    const { api, calls } = fakeApi(undefined, () => {
+      ctrl.abort();
+      return { done: true, fileId: 'F1' };
+    });
+    const onSaving = vi.fn();
+    const put = vi.fn<DrivePutFn>().mockRejectedValueOnce(new UploadHttpError(0));
+    await expect(run(api, put, { signal: ctrl.signal, onSaving })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(calls.some((c) => c.body.action === 'attach')).toBe(false);
+    expect(onSaving).not.toHaveBeenCalled();
+  });
+
+  it('último pedazo con 308 sin Range: no lo da por completo, pregunta al servidor', async () => {
+    const { api, calls } = fakeApi(undefined, () => ({ done: true, fileId: 'F1' }));
+    const put = vi.fn<DrivePutFn>()
+      .mockResolvedValueOnce(r(308, `bytes=0-${16 * MB - 1}`))
+      .mockResolvedValueOnce(r(308, `bytes=0-${32 * MB - 1}`))
+      .mockResolvedValueOnce(r(308, null));
+    const res = await run(api, put);
+    expect(res).toBe(VIDEO);
+    expect(put).toHaveBeenCalledTimes(3);
+    expect(calls.filter((c) => c.body.action === 'status')).toHaveLength(1);
+  });
+
+  it('último pedazo sin Range y el servidor dice que falta: re-sube desde lo recibido', async () => {
+    const { api } = fakeApi(undefined, () => ({ offset: 36 * MB }));
+    const put = vi.fn<DrivePutFn>()
+      .mockResolvedValueOnce(r(308, `bytes=0-${16 * MB - 1}`))
+      .mockResolvedValueOnce(r(308, `bytes=0-${32 * MB - 1}`))
+      .mockResolvedValueOnce(r(308, null))
+      .mockResolvedValueOnce(r(200, null, { id: 'F1' }));
+    await run(api, put);
+    expect(put.mock.calls[3][2]).toBe('bytes 37748736-41943039/41943040');
+  });
 });

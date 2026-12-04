@@ -14,7 +14,7 @@ import { isEventFolder } from '@/utils/uploadRules';
 import {
   isDriveUploadSessionUrl,
   MAX_EVENT_VIDEO_BYTES,
-  offsetFromRange,
+  mapDriveStatusResponse,
   planVideoAttach,
   planVideoStart,
 } from '@/utils/eventVideos';
@@ -28,6 +28,9 @@ import {
   serializeVideo,
   videosCollection,
 } from '@/lib/eventVideosServer';
+
+// La consulta de estado tiene que entrar en los 10 s de Vercel Hobby
+const STATUS_TIMEOUT_MS = 8000;
 
 const err = (error: string, status = 400) => NextResponse.json({ error }, { status });
 const validFolder = (v: unknown): v is string => typeof v === 'string' && isEventFolder(v) && !v.includes('/');
@@ -74,23 +77,25 @@ export const POST = withAuth(async (context: AuthContext, req: Request) => {
     try {
       const res = await fetch(sessionUrl, {
         method: 'PUT',
-        headers: { 'Content-Range': `bytes */${size}`, 'Content-Length': '0' },
+        headers: { 'Content-Range': `bytes */${size}` },
         redirect: 'manual',
         cache: 'no-store',
+        signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
       });
-      if (res.status === 308) return NextResponse.json({ offset: offsetFromRange(res.headers.get('range')) });
-      if (res.status === 200 || res.status === 201) {
-        const json = await res.json().catch(() => null);
-        if (typeof json?.id === 'string' && json.id) return NextResponse.json({ done: true, fileId: json.id });
-        return err('Drive no devolvió el archivo subido. Probá de nuevo.', 502);
-      }
-      if (res.status === 404 || res.status === 410) {
-        return err('La subida venció en Drive: volvé a subir el video.', 410);
-      }
-      console.error('eventVideos status: Drive respondió', res.status);
-      return err('No se pudo consultar el estado de la subida en Drive. Probá de nuevo.', 502);
+      const done = res.status === 200 || res.status === 201;
+      const json = done ? await res.json().catch(() => null) : null;
+      // Cuerpos que no se leen se cancelan para liberar la conexión
+      if (!done) await res.body?.cancel().catch(() => {});
+      const mapped = mapDriveStatusResponse(res.status, res.headers.get('range'), json);
+      if (mapped.status === 502) console.error('eventVideos status: Drive respondió', res.status);
+      return NextResponse.json(mapped.body, { status: mapped.status });
     } catch (e) {
-      console.error('eventVideos status:', (e as Error).message);
+      // Sin la URL de sesión en el log: es la credencial de la subida
+      if ((e as Error)?.name === 'TimeoutError') {
+        console.error('eventVideos status: Drive no respondió a tiempo');
+        return err('Drive tardó demasiado en responder. Probá de nuevo.', 504);
+      }
+      console.error('eventVideos status:', (e as Error)?.name);
       return err('No se pudo consultar el estado de la subida en Drive. Probá de nuevo.', 502);
     }
   }

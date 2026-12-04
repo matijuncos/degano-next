@@ -1,7 +1,7 @@
 import { test, expect } from 'vitest';
 import {
   videoExpiresAt, isVideoExpired, validateVideoFile, planVideoStart,
-  planVideoAttach, planVideoCleanup, planDriveSweep, offsetFromRange, mergeVideoList, reconcileVideoLists, driveFileBelongsToDb, planDriveDelete, isDriveUploadSessionUrl, cancelUploadOutcome, type EventVideo
+  planVideoAttach, planVideoCleanup, planDriveSweep, offsetFromRange, mergeVideoList, reconcileVideoLists, driveFileBelongsToDb, planDriveDelete, isDriveUploadSessionUrl, cancelUploadOutcome, mapDriveStatusResponse, type EventVideo
 } from './eventVideos';
 
 const NOW = new Date('2026-12-10T12:00:00Z');
@@ -166,6 +166,8 @@ test('URL de sesión de subida de Drive: solo la de Google (evita SSRF)', () => 
   expect(isDriveUploadSessionUrl('https://www.googleapis.com/drive/v3/files?upload_id=ABC')).toBe(false);
   expect(isDriveUploadSessionUrl('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable')).toBe(false);
   expect(isDriveUploadSessionUrl('https://www.googleapis.com/upload/drive/v3/files?upload_id=')).toBe(false);
+  expect(isDriveUploadSessionUrl(ok.replace('www.googleapis.com', 'www.googleapis.com.'))).toBe(false);
+  expect(isDriveUploadSessionUrl(ok.replace('www.googleapis.com', 'WWW.GoogleAPIs.com'))).toBe(true);
   expect(isDriveUploadSessionUrl('no es url')).toBe(false);
   expect(isDriveUploadSessionUrl(null)).toBe(false);
   expect(isDriveUploadSessionUrl(42)).toBe(false);
@@ -176,7 +178,25 @@ test('cartel de cancelar: sigue abierto solo mientras la subida sigue en curso',
   expect(cancelUploadOutcome({ status: 'retrying' })).toBe('open');
   // Terminó: la fila queda 'done' hasta que termina el lote, después desaparece
   expect(cancelUploadOutcome({ status: 'done' })).toBe('finished');
-  expect(cancelUploadOutcome(undefined)).toBe('finished');
+  // Ya confirmado por Drive y guardándose: no se puede cancelar
+  expect(cancelUploadOutcome({ status: 'uploading', saving: true })).toBe('finished');
+  // Desapareció sin terminar (cancelVideoUploads, cambio de carpeta): se cierra sin aviso
+  expect(cancelUploadOutcome(undefined)).toBe('stopped');
   expect(cancelUploadOutcome({ status: 'error' })).toBe('stopped');
   expect(cancelUploadOutcome({ status: 'pending' })).toBe('stopped');
+});
+
+test('respuesta de Drive a la consulta de estado → respuesta de la API', () => {
+  expect(mapDriveStatusResponse(308, 'bytes=0-999', null)).toEqual({ status: 200, body: { offset: 1000 } });
+  expect(mapDriveStatusResponse(308, null, null)).toEqual({ status: 200, body: { offset: 0 } });
+  expect(mapDriveStatusResponse(200, null, { id: 'F1' })).toEqual({ status: 200, body: { done: true, fileId: 'F1' } });
+  expect(mapDriveStatusResponse(201, null, { id: 'F2' })).toEqual({ status: 200, body: { done: true, fileId: 'F2' } });
+  const noId = mapDriveStatusResponse(200, null, null);
+  expect(noId.status).toBe(502);
+  expect(noId.body).toHaveProperty('error');
+  expect(mapDriveStatusResponse(404, null, null)).toEqual({ status: 410, body: { error: 'La subida venció en Drive: volvé a subir el video.' } });
+  expect(mapDriveStatusResponse(410, null, null).status).toBe(410);
+  const other = mapDriveStatusResponse(500, null, null);
+  expect(other.status).toBe(502);
+  expect(other.body).toHaveProperty('error');
 });

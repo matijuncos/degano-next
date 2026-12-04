@@ -36,10 +36,12 @@ export async function uploadVideo(
     signal: AbortSignal;
     onProgress: (loaded: number, total: number) => void;
     onRetry?: () => void;
+    /** Drive ya tiene el archivo completo y empieza el registro (attach): desde acá no se cancela */
+    onSaving?: () => void;
     sleep?: (ms: number) => Promise<void>;
   }
 ): Promise<EventVideo> {
-  const { api, put, signal, onProgress, onRetry, sleep } = deps;
+  const { api, put, signal, onProgress, onRetry, onSaving, sleep } = deps;
   const invalid = validateVideoFile({ name: file.name, size: file.size, type: file.type });
   if (invalid) throw new Error(invalid);
 
@@ -101,6 +103,8 @@ export async function uploadVideo(
         await fail(err);
         continue;
       }
+      // Cancelado mientras se consultaba: no se registra aunque Drive diga que terminó
+      if (signal.aborted) throw abortError();
       needStatus = false;
       if (st?.done && typeof st.fileId === 'string' && st.fileId) {
         fileId = st.fileId;
@@ -138,6 +142,15 @@ export async function uploadVideo(
       break;
     }
     if (res.status === 308) {
+      if (!res.range && end === total) {
+        // Último pedazo sin Range y sin terminar: no se da por completo, decide la consulta al servidor
+        failures++;
+        if (failures >= VIDEO_MAX_STALLS) {
+          throw new Error(`Drive no avanza con la subida de «${file.name}». Probá de nuevo.`);
+        }
+        needStatus = true;
+        continue;
+      }
       // Sin Range legible (Google no lo expone por CORS) se asume la parte completa
       const next = res.range ? offsetFromRange(res.range) : end;
       if (next > offset) {
@@ -156,6 +169,8 @@ export async function uploadVideo(
     throw new Error('Drive respondió algo inesperado al subir el video.');
   }
 
+  if (signal.aborted) throw abortError();
+  onSaving?.();
   onProgress(total, total);
   const { video } = await withRetry(() => api.post('/api/eventVideos', { action: 'attach', folderId, fileId }), retry);
   return video as EventVideo;
