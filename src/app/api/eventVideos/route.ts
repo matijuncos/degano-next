@@ -96,7 +96,7 @@ export const POST = withAuth(async (context: AuthContext, req: Request) => {
 
       const col = videosCollection(db);
       const [driveFile, existing] = await Promise.all([getDriveFile(fileId), col.findOne({ fileId })]);
-      const plan = planVideoAttach({ folderId, driveFile, known: !!existing });
+      const plan = planVideoAttach({ folderId, dbName: DB_NAME, driveFile, known: !!existing });
       if (!plan.ok) return err(plan.error, 400);
       if (plan.alreadyThere && existing) return NextResponse.json({ video: serializeVideo(existing) });
 

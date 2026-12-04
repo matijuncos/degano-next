@@ -1,7 +1,7 @@
 import { test, expect } from 'vitest';
 import {
   videoExpiresAt, isVideoExpired, validateVideoFile, planVideoStart,
-  planVideoAttach, planVideoCleanup, planDriveSweep, offsetFromRange, mergeVideoList, type EventVideo
+  planVideoAttach, planVideoCleanup, planDriveSweep, offsetFromRange, mergeVideoList, reconcileVideoLists, driveFileBelongsToDb, planDriveDelete, type EventVideo
 } from './eventVideos';
 
 const NOW = new Date('2026-12-10T12:00:00Z');
@@ -15,6 +15,11 @@ test('sin endDate usa date; fechas rotas → null y no vence', () => {
   expect(videoExpiresAt({ date: '2026-12-01T20:00:00.000Z' })!.toISOString()).toBe('2026-12-04T20:00:00.000Z');
   expect(videoExpiresAt({ date: 'x', endDate: null })).toBeNull();
   expect(isVideoExpired({ date: 'x' }, NOW)).toBe(false);
+});
+test('vence con la MÁS TARDE de date y endDate (endDate anterior a date no borra antes)', () => {
+  expect(videoExpiresAt({ date: '2026-12-07T04:00:00.000Z', endDate: '2026-12-01T00:00:00.000Z' })!.toISOString()).toBe('2026-12-10T04:00:00.000Z');
+  expect(videoExpiresAt({ date: '2026-12-01T00:00:00.000Z', endDate: 'roto' })!.toISOString()).toBe('2026-12-04T00:00:00.000Z');
+  expect(isVideoExpired({ date: '2026-12-09T00:00:00.000Z', endDate: '2026-12-01T00:00:00.000Z' }, NOW)).toBe(false);
 });
 test('cambiar la fecha mueve el vencimiento', () => {
   expect(isVideoExpired(ev('2026-12-07T04:00:00.000Z'), NOW)).toBe(true);
@@ -39,12 +44,32 @@ test('planVideoStart: carpeta inválida, alquiler y evento vencido', () => {
   expect(planVideoStart({ ...base, folderId: 'evt-a', event: ev('2026-12-06T00:00:00Z') })).toMatchObject({ ok: false, error: expect.stringMatching(/3 días/) });
 });
 test('planVideoAttach: verifica marca, tamaño y es idempotente', () => {
-  const f = { id: 'f1', name: 'a.mp4', size: '100', mimeType: 'video/mp4', appProperties: { kind: 'event-video', folderId: 'evt-a' } };
-  expect(planVideoAttach({ folderId: 'evt-a', driveFile: f, known: false })).toEqual({ ok: true, size: 100 });
-  expect(planVideoAttach({ folderId: 'evt-a', driveFile: f, known: true })).toEqual({ ok: true, size: 100, alreadyThere: true });
-  expect(planVideoAttach({ folderId: 'evt-b', driveFile: f, known: false }).ok).toBe(false);
-  expect(planVideoAttach({ folderId: 'evt-a', driveFile: { ...f, size: String(2 * 1024 ** 3 + 1) }, known: false }).ok).toBe(false);
-  expect(planVideoAttach({ folderId: 'evt-a', driveFile: null, known: false }).ok).toBe(false);
+  const f = { id: 'f1', name: 'a.mp4', size: '100', mimeType: 'video/mp4', appProperties: { kind: 'event-video', folderId: 'evt-a', db: 'qa' } };
+  const base = { folderId: 'evt-a', dbName: 'qa', known: false };
+  expect(planVideoAttach({ ...base, driveFile: f })).toEqual({ ok: true, size: 100 });
+  expect(planVideoAttach({ ...base, driveFile: f, known: true })).toEqual({ ok: true, size: 100, alreadyThere: true });
+  expect(planVideoAttach({ ...base, folderId: 'evt-b', driveFile: f }).ok).toBe(false);
+  expect(planVideoAttach({ ...base, driveFile: { ...f, size: String(2 * 1024 ** 3 + 1) } }).ok).toBe(false);
+  expect(planVideoAttach({ ...base, driveFile: null }).ok).toBe(false);
+});
+test('planVideoAttach: rechaza un archivo de Drive de OTRA base (QA/prod comparten Drive)', () => {
+  const f = { id: 'f1', name: 'a.mp4', size: '100', mimeType: 'video/mp4', appProperties: { kind: 'event-video', folderId: 'evt-a', db: 'prod' } };
+  expect(planVideoAttach({ folderId: 'evt-a', dbName: 'qa', driveFile: f, known: false }).ok).toBe(false);
+  const { db: _db, ...noDb } = f.appProperties;
+  expect(planVideoAttach({ folderId: 'evt-a', dbName: 'qa', driveFile: { ...f, appProperties: noDb }, known: false }).ok).toBe(false);
+});
+test('driveFileBelongsToDb: solo videos de evento marcados con esta base', () => {
+  expect(driveFileBelongsToDb({ appProperties: { kind: 'event-video', db: 'qa' } }, 'qa')).toBe(true);
+  expect(driveFileBelongsToDb({ appProperties: { kind: 'event-video', db: 'prod' } }, 'qa')).toBe(false);
+  expect(driveFileBelongsToDb({ appProperties: { kind: 'event-video' } }, 'qa')).toBe(false);
+  expect(driveFileBelongsToDb({ appProperties: { kind: 'otro', db: 'qa' } }, 'qa')).toBe(false);
+  expect(driveFileBelongsToDb({}, 'qa')).toBe(false);
+  expect(driveFileBelongsToDb(null, 'qa')).toBe(false);
+});
+test('planDriveDelete: ya no está → gone; de otra base → skip; de esta base → delete', () => {
+  expect(planDriveDelete(null, 'qa')).toBe('gone');
+  expect(planDriveDelete({ appProperties: { kind: 'event-video', db: 'prod' } }, 'qa')).toBe('skip');
+  expect(planDriveDelete({ appProperties: { kind: 'event-video', db: 'qa' } }, 'qa')).toBe('delete');
 });
 test('planVideoCleanup: vencido, alquiler, huérfano con gracia de 48 h', () => {
   const v = (id: string, folderId: string, uploadedAt: string) =>
@@ -64,10 +89,15 @@ test('planVideoCleanup: vencido, alquiler, huérfano con gracia de 48 h', () => 
     { id: '5', fileId: 'F5', reason: 'orphan' }
   ]);
 });
-test('planDriveSweep: desconocidos con más de 48 h', () => {
+test('planDriveSweep: desconocidos con más de 48 h, solo de esta base', () => {
+  const mine = { kind: 'event-video', db: 'qa' };
   expect(planDriveSweep(
-    [{ id: 'a', createdTime: '2026-12-01T00:00:00Z' }, { id: 'b', createdTime: '2026-12-10T00:00:00Z' }, { id: 'c', createdTime: '2026-12-01T00:00:00Z' }],
-    new Set(['c']), NOW)).toEqual(['a']);
+    [{ id: 'a', createdTime: '2026-12-01T00:00:00Z', appProperties: mine },
+     { id: 'b', createdTime: '2026-12-10T00:00:00Z', appProperties: mine },
+     { id: 'c', createdTime: '2026-12-01T00:00:00Z', appProperties: mine },
+     { id: 'd', createdTime: '2026-12-01T00:00:00Z', appProperties: { kind: 'event-video', db: 'prod' } },
+     { id: 'e', createdTime: '2026-12-01T00:00:00Z', appProperties: { kind: 'event-video' } }],
+    new Set(['c']), NOW, 'qa')).toEqual(['a']);
 });
 test('offsetFromRange', () => {
   expect(offsetFromRange('bytes=0-16777215')).toBe(16777216);
@@ -84,7 +114,7 @@ test('mergeVideoList: agregar sin caché conserva los que ya se mostraban (fallb
   const r = mergeVideoList(undefined, [vid('a'), vid('b')], { add: vid('c') });
   expect(r.map((v) => v._id)).toEqual(['a', 'b', 'c']);
 });
-test('mergeVideoList: la caché gana sobre el fallback', () => {
+test('mergeVideoList: el fallback solo se usa sin caché (la lista del servidor la reconcilia reconcileVideoLists)', () => {
   expect(mergeVideoList([vid('a')], [vid('a'), vid('b')], { add: vid('c') }).map((v) => v._id)).toEqual(['a', 'c']);
 });
 test('mergeVideoList: agregar es idempotente por _id (reemplaza)', () => {
@@ -98,4 +128,29 @@ test('mergeVideoList: borrar marca borrado y conserva los otros (también desde 
   expect(r[0]).toMatchObject({ _id: 'a', status: 'deleted', deletedAt: '2026-12-02T00:00:00.000Z', deleteReason: 'manual', deletedBy: 'u1' });
   expect(r[1]).toEqual(vid('b'));
   expect(mergeVideoList(undefined, undefined, { removeId: 'a', deletedAt: 'x' })).toEqual([]);
+});
+
+test('reconcileVideoLists: el registro del servidor gana (borrado por el cron o por otro)', () => {
+  const r = reconcileVideoLists([vid('a'), vid('b')], [vid('a', { status: 'deleted', deletedAt: '2026-12-04T09:00:00.000Z', deleteReason: 'expired' }), vid('b')]);
+  expect(r.find((v) => v._id === 'a')).toMatchObject({ status: 'deleted', deleteReason: 'expired' });
+  expect(r).toHaveLength(2);
+});
+test('reconcileVideoLists: conserva un activo de la caché que el servidor todavía no trae (subida recién terminada)', () => {
+  const r = reconcileVideoLists([vid('a'), vid('new', { uploadedAt: '2026-12-03T10:00:00.000Z' })], [vid('a')]);
+  expect(r.map((v) => v._id)).toEqual(['a', 'new']);
+});
+test('reconcileVideoLists: no conserva un borrado que solo está en caché; agrega los nuevos del servidor; ordena por uploadedAt', () => {
+  const r = reconcileVideoLists(
+    [vid('x', { status: 'deleted', uploadedAt: '2026-12-01T00:00:00.000Z' }), vid('c', { uploadedAt: '2026-12-03T00:00:00.000Z' })],
+    [vid('b', { uploadedAt: '2026-12-02T00:00:00.000Z' }), vid('a', { uploadedAt: '2026-12-01T00:00:00.000Z' })]
+  );
+  expect(r.map((v) => v._id)).toEqual(['a', 'b', 'c']);
+});
+test('reconcileVideoLists: sin caché = lista del servidor', () => {
+  expect(reconcileVideoLists(undefined, [vid('a')])).toEqual([vid('a')]);
+});
+test('reconcileVideoLists: borrar es definitivo — una copia vieja (activo) no revive un borrado de la caché', () => {
+  const deleted = vid('a', { status: 'deleted', deletedAt: '2026-12-04T00:00:00.000Z', deleteReason: 'manual' });
+  const r = reconcileVideoLists([deleted, vid('b')], [vid('a'), vid('b')]);
+  expect(r.find((v) => v._id === 'a')).toEqual(deleted);
 });

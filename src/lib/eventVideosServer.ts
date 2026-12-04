@@ -1,7 +1,8 @@
 // Acceso a datos de los videos del evento (colección event_videos) y borrado en Drive.
 import { ObjectId, type Db } from 'mongodb';
-import { deleteDriveFile } from '@/lib/googleDrive';
-import type { EventVideo, VideoDeleteReason, VideoEventInfo } from '@/utils/eventVideos';
+import { DB_NAME } from '@/lib/mongodb';
+import { deleteDriveFile, getDriveFile } from '@/lib/googleDrive';
+import { planDriveDelete, type EventVideo, type VideoDeleteReason, type VideoEventInfo } from '@/utils/eventVideos';
 
 export const videosCollection = (db: Db) => db.collection('event_videos');
 
@@ -9,7 +10,7 @@ export const videosCollection = (db: Db) => db.collection('event_videos');
 export function serializeVideo(doc: any): EventVideo {
   const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : (v as string | undefined));
   const out: any = { ...doc, _id: String(doc._id) };
-  for (const k of ['uploadedAt', 'deletedAt', 'driveDeletedAt']) {
+  for (const k of ['uploadedAt', 'deletedAt', 'driveDeletedAt', 'driveSkippedAt']) {
     if (out[k] !== undefined) out[k] = iso(out[k]);
   }
   return out as EventVideo;
@@ -43,14 +44,23 @@ export async function markDeleted(db: Db, id: ObjectId, reason: VideoDeleteReaso
   return r.modifiedCount > 0;
 }
 
-/** Borra el archivo en Drive y recién después anota driveDeletedAt; si falla queda pendiente para el cron. */
+/**
+ * Borra el archivo en Drive y recién después anota driveDeletedAt; si falla queda
+ * pendiente para el cron. Antes mira el archivo: si ya no existe se da por borrado;
+ * si es de OTRA base (QA/prod comparten Drive, el borrado es definitivo) NO se borra
+ * y se anota driveSkippedAt para no reintentarlo. true = resuelto.
+ */
 export async function deleteFromDrive(db: Db, video: { _id: ObjectId | string; fileId: string }): Promise<boolean> {
   try {
-    await deleteDriveFile(video.fileId);
-    await videosCollection(db).updateOne(
-      { _id: new ObjectId(String(video._id)) },
-      { $set: { driveDeletedAt: new Date() } }
-    );
+    const _id = new ObjectId(String(video._id));
+    const plan = planDriveDelete(await getDriveFile(video.fileId), DB_NAME);
+    if (plan === 'skip') {
+      console.error(`eventVideos: el archivo de Drive del video ${String(video._id)} no es de esta base; no se borra.`);
+      await videosCollection(db).updateOne({ _id }, { $set: { driveSkippedAt: new Date(), driveSkipReason: 'otra base' } });
+      return true;
+    }
+    if (plan === 'delete') await deleteDriveFile(video.fileId);
+    await videosCollection(db).updateOne({ _id }, { $set: { driveDeletedAt: new Date() } });
     return true;
   } catch (e) {
     console.error('eventVideos: no se pudo borrar de Drive, queda pendiente:', (e as Error).message);

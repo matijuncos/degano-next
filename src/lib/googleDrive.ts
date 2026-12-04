@@ -1,5 +1,6 @@
 // Cliente mínimo de Google Drive (fetch plano, sin dependencias). Credenciales solo por env; nunca se loguean.
 import type { DriveVideoFile } from '@/utils/eventVideos';
+import { DB_NAME } from '@/lib/mongodb';
 
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const API = 'https://www.googleapis.com/drive/v3';
@@ -78,7 +79,8 @@ export async function startResumableUpload(
     body: JSON.stringify({
       name: meta.name,
       mimeType: meta.mimeType,
-      appProperties: { kind: 'event-video', folderId: meta.folderId },
+      // db: el Drive es el mismo en QA y prod; cada base solo borra/registra los suyos
+      appProperties: { kind: 'event-video', folderId: meta.folderId, db: DB_NAME },
     }),
   });
   if (!res.ok) throw await driveError(res, 'abrir la subida');
@@ -112,21 +114,23 @@ export async function deleteDriveFile(id: string): Promise<void> {
   if (!res.ok) throw await driveError(res, 'borrar el archivo');
 }
 
-/** Todos los videos de evento que hay en Drive (pagina con pageToken). */
-export async function listEventVideoFiles(): Promise<Array<{ id: string; createdTime: string }>> {
-  const out: Array<{ id: string; createdTime: string }> = [];
+type DriveListedFile = { id: string; createdTime: string; appProperties?: Record<string, string> };
+
+/** Todos los videos de evento que hay en Drive, de cualquier base (pagina con pageToken). */
+export async function listEventVideoFiles(): Promise<DriveListedFile[]> {
+  const out: DriveListedFile[] = [];
   let pageToken: string | undefined;
   do {
     const params = new URLSearchParams({
       q: "appProperties has { key='kind' and value='event-video' } and trashed=false",
-      fields: 'nextPageToken,files(id,createdTime)',
+      fields: 'nextPageToken,files(id,createdTime,appProperties)',
       pageSize: '1000',
     });
     if (pageToken) params.set('pageToken', pageToken);
     const res = await fetch(`${API}/files?${params.toString()}`, { headers: await authHeaders() });
     if (!res.ok) throw await driveError(res, 'listar los videos');
     const j = await res.json();
-    for (const f of j.files ?? []) out.push({ id: f.id, createdTime: f.createdTime });
+    for (const f of j.files ?? []) out.push({ id: f.id, createdTime: f.createdTime, appProperties: f.appProperties });
     pageToken = j.nextPageToken;
   } while (pageToken);
   return out;

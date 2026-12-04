@@ -4,7 +4,7 @@ import useSWR, { mutate as globalMutate, preload } from 'swr';
 import { nanoid } from 'nanoid';
 import { Box, Button, Flex, Group, Loader, Modal, Paper, Progress, Stack, Text } from '@mantine/core';
 import { IconDownload, IconTrash, IconUpload, IconVideo, IconX } from '@tabler/icons-react';
-import { mergeVideoList, validateVideoFile, type EventVideo } from '@/utils/eventVideos';
+import { mergeVideoList, reconcileVideoLists, validateVideoFile, type EventVideo } from '@/utils/eventVideos';
 import { ensureDownloadWorker, videoDownloadHref } from '@/utils/videoDownloadClient';
 import { uploadVideo, xhrDrivePut } from '@/utils/uploadVideo';
 import { jsonApi, UploadFailure } from '@/utils/uploadFile';
@@ -45,11 +45,17 @@ export const fetchEventVideos = (folderId: string) => fetcher(swrKey(folderId));
 export const preloadEventVideos = (folderId: string) => preload(swrKey(folderId), fetcher);
 
 /**
- * Pone en la caché la lista conocida (la de getEvent, o una recién pedida) si
- * todavía no hay nada: así subir/borrar parte de esa lista y no de una vacía.
+ * Pone en la caché la lista que trajo el servidor (la de getEvent, o una recién
+ * pedida), JUNTÁNDOLA con la que ya había (`reconcileVideoLists`): gana el servidor
+ * (borrados por el cron o por otra persona, subidas de otros) y se conservan los
+ * activos de la caché que el servidor todavía no trae (una subida recién terminada).
  */
 export const seedEventVideos = (folderId: string, videos: EventVideo[]) =>
-  globalMutate(swrKey(folderId), (cur?: VideosData) => cur ?? { videos }, { revalidate: false });
+  globalMutate(
+    swrKey(folderId),
+    (cur?: VideosData) => ({ videos: reconcileVideoLists(cur?.videos, videos) }),
+    { revalidate: false }
+  );
 
 /**
  * Borra un video (Drive + registro) y lo marca borrado en la caché. `fallback` =
@@ -197,8 +203,9 @@ export default function EventVideos({ folderId, ensureFolderId, expiresAt, initi
     ...(initialVideos ? { fallbackData: { videos: initialVideos }, revalidateOnMount: false } : {})
   });
 
-  // fallbackData no entra a la caché: se siembra con la lista que trajo getEvent,
-  // así una subida o un borrado no hacen desaparecer los otros videos
+  // fallbackData no entra a la caché: cada lista nueva que trae getEvent se junta
+  // con la caché (gana el servidor), así una lista vieja de la sesión no queda
+  // pegada y una subida o un borrado no hacen desaparecer los otros videos
   useEffect(() => {
     if (folderId && initialVideos) void seedEventVideos(folderId, initialVideos);
   }, [folderId, initialVideos]);
@@ -237,9 +244,17 @@ export default function EventVideos({ folderId, ensureFolderId, expiresAt, initi
     void runBatch(k, folder, notify);
   };
 
-  const cancelOrDismiss = (p: PendingUpload) => {
+  const [toCancel, setToCancel] = useState<PendingUpload | null>(null);
+
+  const dropUpload = (p: PendingUpload) => {
     controllers.get(p.id)?.abort();
     uploadStore.remove(key, p.id);
+  };
+
+  // Una subida en curso se pierde al cancelar: se pide confirmación. Errores y en espera se quitan directo.
+  const cancelOrDismiss = (p: PendingUpload) => {
+    if (p.status === 'uploading' || p.status === 'retrying') setToCancel(p);
+    else dropUpload(p);
   };
 
   const retry = (p: PendingUpload) => {
@@ -395,6 +410,26 @@ export default function EventVideos({ folderId, ensureFolderId, expiresAt, initi
           ))}
         </Stack>
       )}
+
+      <Modal opened={!!toCancel} onClose={() => setToCancel(null)} title='Cancelar subida' centered>
+        <Text size='sm' mb='md'>
+          {`¿Cancelar la subida de «${toCancel?.file.name ?? ''}»? Se pierde lo subido.`}
+        </Text>
+        <Group justify='flex-end'>
+          <Button variant='default' onClick={() => setToCancel(null)}>
+            Seguir subiendo
+          </Button>
+          <Button
+            color='red'
+            onClick={() => {
+              if (toCancel) dropUpload(toCancel);
+              setToCancel(null);
+            }}
+          >
+            Cancelar subida
+          </Button>
+        </Group>
+      </Modal>
 
       <Modal opened={!!toDelete} onClose={() => !deleting && setToDelete(null)} title='Borrar video' centered>
         <Text size='sm' mb='md'>

@@ -71,7 +71,7 @@ export async function GET(req: NextRequest) {
 
     // 3. Reintentar los ya marcados como borrados cuyo borrado en Drive quedó pendiente.
     const pending = await col
-      .find({ status: 'deleted', driveDeletedAt: { $exists: false } })
+      .find({ status: 'deleted', driveDeletedAt: { $exists: false }, driveSkippedAt: { $exists: false } })
       .toArray();
     for (const doc of pending) {
       if (exhausted()) break;
@@ -85,10 +85,10 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // 4. Archivos de Drive que nunca se registraron.
+    // 4. Archivos de Drive de ESTA base que nunca se registraron (los de otra base no se tocan).
     if (!exhausted()) {
       const [files, known] = await Promise.all([listEventVideoFiles(), col.distinct('fileId')]);
-      for (const id of planDriveSweep(files, new Set<string>(known), now)) {
+      for (const id of planDriveSweep(files, new Set<string>(known), now, DB_NAME)) {
         if (exhausted()) break;
         budget--;
         try {

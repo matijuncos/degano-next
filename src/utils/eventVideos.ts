@@ -25,6 +25,9 @@ export type EventVideo = {
   deletedBy?: string;
   deleteReason?: VideoDeleteReason;
   driveDeletedAt?: string;
+  /** No se borró de Drive porque el archivo es de OTRA base (QA/prod comparten Drive); no se reintenta. */
+  driveSkippedAt?: string;
+  driveSkipReason?: string;
 };
 
 export type VideoListOp = { add: EventVideo } | { removeId: string; deletedAt: string; by?: string };
@@ -48,6 +51,24 @@ export function mergeVideoList(
   );
 }
 
+/**
+ * Junta la lista que trajo el servidor (getEvent o GET) con la de la caché SWR.
+ * Gana el registro del servidor (estado, borrado por el cron o por otra persona);
+ * de la caché solo se conservan los ACTIVOS que el servidor todavía no trae (una
+ * subida recién terminada). Excepción: borrar es definitivo, así que un borrado de la
+ * caché no lo revive una copia vieja del servidor que todavía lo trae activo.
+ * Ordenada por uploadedAt.
+ */
+export function reconcileVideoLists(cached: EventVideo[] | undefined, server: EventVideo[]): EventVideo[] {
+  const serverIds = new Set(server.map((v) => v._id));
+  const cachedDeleted = new Map((cached ?? []).filter((v) => v.status === 'deleted').map((v) => [v._id, v]));
+  const merged = server.map((v) => (v.status === 'active' && cachedDeleted.get(v._id)) || v);
+  const extra = (cached ?? []).filter((v) => v.status === 'active' && !serverIds.has(v._id));
+  const time = (v: EventVideo) => toDate(v.uploadedAt)?.getTime() ?? 0;
+  // sort es estable: a igual fecha se respeta el orden del servidor
+  return [...merged, ...extra].sort((a, b) => time(a) - time(b));
+}
+
 export type VideoEventInfo = { folderId: string; date?: unknown; endDate?: unknown; eventKind?: unknown };
 
 const GB = 1024 ** 3;
@@ -60,10 +81,14 @@ function toDate(v: unknown): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-/** Cuándo vence el video: 72 h después del fin del evento (o del inicio si no hay fin). null = no vence. */
+/**
+ * Cuándo vence el video: 72 h después del fin del evento (o del inicio si no hay fin).
+ * Se toma la MÁS TARDE de las dos fechas válidas: un endDate mal cargado (anterior
+ * al inicio) nunca adelanta el borrado. null = no vence.
+ */
 export function videoExpiresAt(ev: { date?: unknown; endDate?: unknown }): Date | null {
-  const base = toDate(ev.endDate) ?? toDate(ev.date);
-  return base ? new Date(base.getTime() + VIDEO_EXPIRY_MS) : null;
+  const times = [toDate(ev.date), toDate(ev.endDate)].filter((d): d is Date => d !== null).map((d) => d.getTime());
+  return times.length ? new Date(Math.max(...times) + VIDEO_EXPIRY_MS) : null;
 }
 
 export function isVideoExpired(ev: { date?: unknown; endDate?: unknown }, now: Date): boolean {
@@ -126,16 +151,36 @@ export type DriveVideoFile = {
   trashed?: boolean;
 };
 
-/** Verifica contra lo que dice Drive que el archivo es un video de ESTA carpeta; idempotente si ya estaba registrado. */
+/**
+ * true solo si el archivo de Drive es un video de evento marcado con ESTA base
+ * (`appProperties.db`). El Drive es el mismo en QA y en prod y los borrados son
+ * definitivos: cada base solo toca sus propios archivos.
+ */
+export function driveFileBelongsToDb(file: { appProperties?: Record<string, string> } | null, dbName: string): boolean {
+  const props = file?.appProperties;
+  return props?.kind === 'event-video' && props?.db === dbName;
+}
+
+/** Qué hacer al borrar un video de Drive: ya no está (gone), es de otra base (skip) o borrarlo (delete). */
+export function planDriveDelete(
+  file: { appProperties?: Record<string, string> } | null,
+  dbName: string
+): 'gone' | 'skip' | 'delete' {
+  if (!file) return 'gone';
+  return driveFileBelongsToDb(file, dbName) ? 'delete' : 'skip';
+}
+
+/** Verifica contra lo que dice Drive que el archivo es un video de ESTA carpeta y ESTA base; idempotente si ya estaba registrado. */
 export function planVideoAttach(input: {
   folderId: string;
+  dbName: string;
   driveFile: DriveVideoFile | null;
   known: boolean;
 }): { ok: true; size: number; alreadyThere?: true } | { ok: false; error: string } {
-  const { folderId, driveFile, known } = input;
+  const { folderId, dbName, driveFile, known } = input;
   if (!driveFile || driveFile.trashed) return { ok: false, error: 'No se encontró el video en Drive.' };
   const props = driveFile.appProperties;
-  if (props?.kind !== 'event-video' || props?.folderId !== folderId) {
+  if (!driveFileBelongsToDb(driveFile, dbName) || props?.folderId !== folderId) {
     return { ok: false, error: 'El archivo de Drive no pertenece a este evento.' };
   }
   const size = Number(driveFile.size);
@@ -166,14 +211,19 @@ export function planVideoCleanup(
   return out;
 }
 
-/** Archivos de Drive sin registro en la base y con más de 48 h (subidas que nunca se registraron). */
+/**
+ * Archivos de Drive de ESTA base sin registro y con más de 48 h (subidas que nunca
+ * se registraron). Los de otra base (o sin marca de base) nunca se tocan.
+ */
 export function planDriveSweep(
-  files: Array<{ id: string; createdTime: string }>,
+  files: Array<{ id: string; createdTime: string; appProperties?: Record<string, string> }>,
   knownFileIds: Set<string>,
-  now: Date
+  now: Date,
+  dbName: string
 ): string[] {
   return files
     .filter((f) => {
+      if (!driveFileBelongsToDb(f, dbName)) return false;
       if (knownFileIds.has(f.id)) return false;
       const created = toDate(f.createdTime);
       return created !== null && now.getTime() - created.getTime() > ORPHAN_GRACE_MS;
