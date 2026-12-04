@@ -50,10 +50,6 @@ export function isVideoExpired(ev: { date?: unknown; endDate?: unknown }, now: D
   return exp !== null && exp.getTime() <= now.getTime();
 }
 
-export function driveDownloadUrl(fileId: string): string {
-  return `https://drive.usercontent.google.com/download?id=${fileId}&export=download&confirm=t`;
-}
-
 /** Mensaje en español si el archivo no sirve como video del evento; null si está bien. */
 export function validateVideoFile(f: { name: string; size: number; type: string }): string | null {
   if (!Number.isFinite(f.size) || f.size <= 0) return 'El archivo está vacío.';

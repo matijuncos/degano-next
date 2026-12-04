@@ -1,10 +1,11 @@
 'use client';
-import { useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import useSWR, { mutate as globalMutate } from 'swr';
 import { nanoid } from 'nanoid';
 import { Box, Button, Flex, Group, Loader, Modal, Paper, Progress, Stack, Text } from '@mantine/core';
 import { IconDownload, IconTrash, IconUpload, IconVideo, IconX } from '@tabler/icons-react';
-import { driveDownloadUrl, validateVideoFile, type EventVideo } from '@/utils/eventVideos';
+import { validateVideoFile, type EventVideo } from '@/utils/eventVideos';
+import { ensureDownloadWorker, videoDownloadHref } from '@/utils/videoDownloadClient';
 import { uploadVideo, xhrDrivePut } from '@/utils/uploadVideo';
 import { jsonApi, UploadFailure } from '@/utils/uploadFile';
 import { processSequentially } from '@/utils/uploadQueue';
@@ -124,6 +125,10 @@ export default function EventVideos({ folderId, ensureFolderId, expiresAt, initi
   const { can } = usePermissions();
   const notify = useNotification();
   const inputRef = useRef<HTMLInputElement>(null);
+  // Deja listo el service worker que descarga con el nombre real
+  useEffect(() => {
+    void ensureDownloadWorker();
+  }, []);
   const [toDelete, setToDelete] = useState<EventVideo | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -319,7 +324,8 @@ export default function EventVideos({ folderId, ensureFolderId, expiresAt, initi
               <Group gap='xs' wrap='nowrap'>
                 <Button
                   component='a'
-                  href={driveDownloadUrl(v.fileId)}
+                  href={videoDownloadHref(v)}
+                  download={v.name}
                   size='xs'
                   variant='light'
                   leftSection={<IconDownload size={14} />}

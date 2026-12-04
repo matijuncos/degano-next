@@ -1,6 +1,6 @@
 import { test, expect } from 'vitest';
 import {
-  videoExpiresAt, isVideoExpired, driveDownloadUrl, validateVideoFile, planVideoStart,
+  videoExpiresAt, isVideoExpired, validateVideoFile, planVideoStart,
   planVideoAttach, planVideoCleanup, planDriveSweep, offsetFromRange, type EventVideo
 } from './eventVideos';
 
@@ -19,9 +19,6 @@ test('sin endDate usa date; fechas rotas → null y no vence', () => {
 test('cambiar la fecha mueve el vencimiento', () => {
   expect(isVideoExpired(ev('2026-12-07T04:00:00.000Z'), NOW)).toBe(true);
   expect(isVideoExpired(ev('2026-12-08T04:00:00.000Z'), NOW)).toBe(false);
-});
-test('link directo con confirm=t', () => {
-  expect(driveDownloadUrl('abc_1')).toBe('https://drive.usercontent.google.com/download?id=abc_1&export=download&confirm=t');
 });
 test('validateVideoFile: solo video, hasta 2 GB, tipo por extensión si viene vacío', () => {
   expect(validateVideoFile({ name: 'a.mp4', size: 2 * 1024 ** 3, type: 'video/mp4' })).toBeNull();
