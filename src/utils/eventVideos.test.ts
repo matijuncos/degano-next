@@ -1,7 +1,7 @@
 import { test, expect } from 'vitest';
 import {
   videoExpiresAt, isVideoExpired, validateVideoFile, planVideoStart,
-  planVideoAttach, planVideoCleanup, planDriveSweep, offsetFromRange, mergeVideoList, reconcileVideoLists, driveFileBelongsToDb, planDriveDelete, type EventVideo
+  planVideoAttach, planVideoCleanup, planDriveSweep, offsetFromRange, mergeVideoList, reconcileVideoLists, driveFileBelongsToDb, planDriveDelete, isDriveUploadSessionUrl, type EventVideo
 } from './eventVideos';
 
 const NOW = new Date('2026-12-10T12:00:00Z');
@@ -153,4 +153,20 @@ test('reconcileVideoLists: borrar es definitivo — una copia vieja (activo) no 
   const deleted = vid('a', { status: 'deleted', deletedAt: '2026-12-04T00:00:00.000Z', deleteReason: 'manual' });
   const r = reconcileVideoLists([deleted, vid('b')], [vid('a'), vid('b')]);
   expect(r.find((v) => v._id === 'a')).toEqual(deleted);
+});
+
+test('URL de sesión de subida de Drive: solo la de Google (evita SSRF)', () => {
+  const ok = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=ABC123';
+  expect(isDriveUploadSessionUrl(ok)).toBe(true);
+  expect(isDriveUploadSessionUrl(ok.replace('https:', 'http:'))).toBe(false);
+  expect(isDriveUploadSessionUrl(ok.replace('www.googleapis.com', 'www.googleapis.com.evil.com'))).toBe(false);
+  expect(isDriveUploadSessionUrl('https://evil.com/upload/drive/v3/files?upload_id=ABC')).toBe(false);
+  expect(isDriveUploadSessionUrl('https://user@www.googleapis.com/upload/drive/v3/files?upload_id=ABC')).toBe(false);
+  expect(isDriveUploadSessionUrl('https://www.googleapis.com:8443/upload/drive/v3/files?upload_id=ABC')).toBe(false);
+  expect(isDriveUploadSessionUrl('https://www.googleapis.com/drive/v3/files?upload_id=ABC')).toBe(false);
+  expect(isDriveUploadSessionUrl('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable')).toBe(false);
+  expect(isDriveUploadSessionUrl('https://www.googleapis.com/upload/drive/v3/files?upload_id=')).toBe(false);
+  expect(isDriveUploadSessionUrl('no es url')).toBe(false);
+  expect(isDriveUploadSessionUrl(null)).toBe(false);
+  expect(isDriveUploadSessionUrl(42)).toBe(false);
 });

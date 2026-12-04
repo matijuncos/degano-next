@@ -1,6 +1,7 @@
 // Videos del evento en Google Drive (se suben directo del navegador con sesión reanudable).
 //   GET  ?folderId=            → lista de videos de la carpeta
 //   POST { action: 'start' }   → abre la sesión de subida y devuelve su URL
+//   POST { action: 'status' }  → consulta a Drive cuánto recibió (Google no expone Range al navegador)
 //   POST { action: 'attach' }  → registra el video ya subido (verificado contra Drive)
 //   POST { action: 'remove' }  → borra el video (marca en la base y borra de Drive)
 import { ObjectId } from 'mongodb';
@@ -10,7 +11,13 @@ import { withAuth, AuthContext } from '@/lib/withAuth';
 import { rateLimit } from '@/lib/rateLimit';
 import { hasPermission } from '@/utils/roleUtils';
 import { isEventFolder } from '@/utils/uploadRules';
-import { planVideoAttach, planVideoStart } from '@/utils/eventVideos';
+import {
+  isDriveUploadSessionUrl,
+  MAX_EVENT_VIDEO_BYTES,
+  offsetFromRange,
+  planVideoAttach,
+  planVideoStart,
+} from '@/utils/eventVideos';
 import { getDriveFile, makeAnyoneReader, startResumableUpload, driveFreeBytes } from '@/lib/googleDrive';
 import {
   deleteFromDrive,
@@ -52,10 +59,41 @@ export const GET = withAuth(async (_context: AuthContext, req: Request) => {
 export const POST = withAuth(async (context: AuthContext, req: Request) => {
   const body = await req.json().catch(() => null);
   const action = body?.action;
-  if (action !== 'start' && action !== 'attach' && action !== 'remove') return err('Acción no válida.');
+  if (action !== 'start' && action !== 'attach' && action !== 'remove' && action !== 'status') {
+    return err('Acción no válida.');
+  }
 
   const needed = action === 'remove' ? 'canDeleteFiles' : 'canUploadFiles';
   if (!hasPermission(context.role, needed)) return err('No tenés permisos para esta acción.', 403);
+
+  if (action === 'status') {
+    // Sin base: la URL de sesión es la credencial. Solo la de Google (evita SSRF).
+    const { sessionUrl, size } = body;
+    if (!isDriveUploadSessionUrl(sessionUrl)) return err('Sesión de subida inválida.');
+    if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_EVENT_VIDEO_BYTES) return err('Tamaño inválido.');
+    try {
+      const res = await fetch(sessionUrl, {
+        method: 'PUT',
+        headers: { 'Content-Range': `bytes */${size}`, 'Content-Length': '0' },
+        redirect: 'manual',
+        cache: 'no-store',
+      });
+      if (res.status === 308) return NextResponse.json({ offset: offsetFromRange(res.headers.get('range')) });
+      if (res.status === 200 || res.status === 201) {
+        const json = await res.json().catch(() => null);
+        if (typeof json?.id === 'string' && json.id) return NextResponse.json({ done: true, fileId: json.id });
+        return err('Drive no devolvió el archivo subido. Probá de nuevo.', 502);
+      }
+      if (res.status === 404 || res.status === 410) {
+        return err('La subida venció en Drive: volvé a subir el video.', 410);
+      }
+      console.error('eventVideos status: Drive respondió', res.status);
+      return err('No se pudo consultar el estado de la subida en Drive. Probá de nuevo.', 502);
+    } catch (e) {
+      console.error('eventVideos status:', (e as Error).message);
+      return err('No se pudo consultar el estado de la subida en Drive. Probá de nuevo.', 502);
+    }
+  }
 
   try {
     const db = (await clientPromise).db(DB_NAME);

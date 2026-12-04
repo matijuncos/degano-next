@@ -236,3 +236,26 @@ export function offsetFromRange(range: string | null): number {
   const m = /^bytes=0-(\d+)$/.exec(range ?? '');
   return m ? Number(m[1]) + 1 : 0;
 }
+
+/**
+ * ¿Es una URL de sesión de subida reanudable de Drive? El servidor consulta el estado de la
+ * subida con esta URL (que manda el navegador): solo se acepta la de Google para evitar SSRF.
+ */
+export function isDriveUploadSessionUrl(url: unknown): boolean {
+  if (typeof url !== 'string') return false;
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  return (
+    u.protocol === 'https:' &&
+    u.hostname === 'www.googleapis.com' &&
+    u.port === '' &&
+    u.username === '' &&
+    u.password === '' &&
+    u.pathname.startsWith('/upload/drive/v3/files') &&
+    !!u.searchParams.get('upload_id')
+  );
+}
