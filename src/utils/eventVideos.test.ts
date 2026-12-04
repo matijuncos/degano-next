@@ -1,7 +1,7 @@
 import { test, expect } from 'vitest';
 import {
   videoExpiresAt, isVideoExpired, validateVideoFile, planVideoStart,
-  planVideoAttach, planVideoCleanup, planDriveSweep, offsetFromRange, mergeVideoList, reconcileVideoLists, driveFileBelongsToDb, planDriveDelete, isDriveUploadSessionUrl, type EventVideo
+  planVideoAttach, planVideoCleanup, planDriveSweep, offsetFromRange, mergeVideoList, reconcileVideoLists, driveFileBelongsToDb, planDriveDelete, isDriveUploadSessionUrl, cancelUploadOutcome, type EventVideo
 } from './eventVideos';
 
 const NOW = new Date('2026-12-10T12:00:00Z');
@@ -169,4 +169,14 @@ test('URL de sesión de subida de Drive: solo la de Google (evita SSRF)', () => 
   expect(isDriveUploadSessionUrl('no es url')).toBe(false);
   expect(isDriveUploadSessionUrl(null)).toBe(false);
   expect(isDriveUploadSessionUrl(42)).toBe(false);
+});
+
+test('cartel de cancelar: sigue abierto solo mientras la subida sigue en curso', () => {
+  expect(cancelUploadOutcome({ status: 'uploading' })).toBe('open');
+  expect(cancelUploadOutcome({ status: 'retrying' })).toBe('open');
+  // Terminó: la fila queda 'done' hasta que termina el lote, después desaparece
+  expect(cancelUploadOutcome({ status: 'done' })).toBe('finished');
+  expect(cancelUploadOutcome(undefined)).toBe('finished');
+  expect(cancelUploadOutcome({ status: 'error' })).toBe('stopped');
+  expect(cancelUploadOutcome({ status: 'pending' })).toBe('stopped');
 });

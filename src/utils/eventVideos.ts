@@ -259,3 +259,14 @@ export function isDriveUploadSessionUrl(url: unknown): boolean {
     !!u.searchParams.get('upload_id')
   );
 }
+
+/**
+ * Qué hacer con el cartel "Cancelar subida" según la fila VIVA del uploadStore:
+ * 'open' = sigue subiendo (se puede cancelar); 'finished' = ya terminó (fila 'done' o ya
+ * quitada al cerrar el lote: el video quedó guardado); 'stopped' = falló o volvió a espera.
+ */
+export function cancelUploadOutcome(row: { status: string } | undefined): 'open' | 'finished' | 'stopped' {
+  if (!row || row.status === 'done') return 'finished';
+  if (row.status === 'uploading' || row.status === 'retrying') return 'open';
+  return 'stopped';
+}

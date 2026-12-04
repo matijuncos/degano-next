@@ -4,7 +4,7 @@ import useSWR, { mutate as globalMutate, preload } from 'swr';
 import { nanoid } from 'nanoid';
 import { Box, Button, Flex, Group, Loader, Modal, Paper, Progress, Stack, Text } from '@mantine/core';
 import { IconDownload, IconTrash, IconUpload, IconVideo, IconX } from '@tabler/icons-react';
-import { mergeVideoList, reconcileVideoLists, validateVideoFile, type EventVideo } from '@/utils/eventVideos';
+import { cancelUploadOutcome, mergeVideoList, reconcileVideoLists, validateVideoFile, type EventVideo } from '@/utils/eventVideos';
 import { ensureDownloadWorker, videoDownloadHref } from '@/utils/videoDownloadClient';
 import { uploadVideo, xhrDrivePut } from '@/utils/uploadVideo';
 import { jsonApi, UploadFailure } from '@/utils/uploadFile';
@@ -13,6 +13,8 @@ import { arDay } from '@/utils/staffLedger';
 import { ensureUnloadGuard, formatMB, statusText, uploadStore, type PendingUpload } from '@/utils/uploadStore';
 import useNotification from '@/hooks/useNotification';
 import { usePermissions } from '@/hooks/usePermissions';
+
+const finishedText = (name: string) => `«${name}» ya terminó de subirse. Si no lo querés, borralo de la lista.`;
 
 // Subidas en curso, fuera de React: siguen aunque se cambie de pestaña (igual que Archivos).
 const runningKeys = new Set<string>();
@@ -251,6 +253,24 @@ export default function EventVideos({ folderId, ensureFolderId, expiresAt, initi
     uploadStore.remove(key, p.id);
   };
 
+  // La subida sigue mientras el cartel está abierto: si termina o falla antes de confirmar,
+  // el cartel se cierra solo (si no, "Cancelar subida" no haría nada y el video quedaría guardado)
+  const cancelOutcome = toCancel ? cancelUploadOutcome(pending.find((p) => p.id === toCancel.id)) : 'open';
+  useEffect(() => {
+    if (!toCancel || cancelOutcome === 'open') return;
+    if (cancelOutcome === 'finished') notify({ message: finishedText(toCancel.file.name) });
+    setToCancel(null);
+  }, [cancelOutcome, toCancel, notify]);
+
+  const confirmCancel = () => {
+    if (!toCancel) return;
+    // Se decide con el estado de ESTE momento: solo se aborta si sigue subiendo
+    const outcome = cancelUploadOutcome(uploadStore.get(key).find((p) => p.id === toCancel.id));
+    if (outcome === 'open') dropUpload(toCancel);
+    else if (outcome === 'finished') notify({ message: finishedText(toCancel.file.name) });
+    setToCancel(null);
+  };
+
   // Una subida en curso se pierde al cancelar: se pide confirmación. Errores y en espera se quitan directo.
   const cancelOrDismiss = (p: PendingUpload) => {
     if (p.status === 'uploading' || p.status === 'retrying') setToCancel(p);
@@ -419,13 +439,7 @@ export default function EventVideos({ folderId, ensureFolderId, expiresAt, initi
           <Button variant='default' onClick={() => setToCancel(null)}>
             Seguir subiendo
           </Button>
-          <Button
-            color='red'
-            onClick={() => {
-              if (toCancel) dropUpload(toCancel);
-              setToCancel(null);
-            }}
-          >
+          <Button color='red' onClick={confirmCancel}>
             Cancelar subida
           </Button>
         </Group>
