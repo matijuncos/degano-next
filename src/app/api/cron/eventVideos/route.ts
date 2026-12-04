@@ -87,7 +87,10 @@ export async function GET(req: NextRequest) {
 
     // 4. Archivos de Drive de ESTA base que nunca se registraron (los de otra base no se tocan).
     if (!exhausted()) {
-      const [files, known] = await Promise.all([listEventVideoFiles(), col.distinct('fileId')]);
+      // Primero Drive y DESPUÉS la base: un attach que termine en el medio queda contado como conocido.
+      // Sin `distinct`: el cliente usa la API estricta v1 (apiStrict) y no lo permite.
+      const files = await listEventVideoFiles();
+      const known = (await col.find({}, { projection: { fileId: 1 } }).toArray()).map((d) => String(d.fileId));
       for (const id of planDriveSweep(files, new Set<string>(known), now, DB_NAME)) {
         if (exhausted()) break;
         budget--;
