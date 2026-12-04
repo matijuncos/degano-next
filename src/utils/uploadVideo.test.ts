@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { uploadVideo, type DrivePutFn, type DrivePutResult } from './uploadVideo';
+import { uploadVideo, VIDEO_MAX_STALLS, type DrivePutFn, type DrivePutResult } from './uploadVideo';
 import type { UploadApi } from './uploadFile';
 import { UploadHttpError } from './uploadQueue';
 
@@ -88,7 +88,7 @@ describe('uploadVideo', () => {
       throw new UploadHttpError(0);
     });
     await expect(run(api, put)).rejects.toBeInstanceOf(UploadHttpError);
-    expect(put.mock.calls.filter((c) => c[1] !== null)).toHaveLength(3);
+    expect(put.mock.calls.filter((c) => c[1] !== null)).toHaveLength(VIDEO_MAX_STALLS);
   });
 
   it('error no reintentable (4xx): falla enseguida con mensaje claro', async () => {
@@ -132,5 +132,36 @@ describe('uploadVideo', () => {
     expect(res).toBe(VIDEO);
     expect(put).toHaveBeenCalledTimes(1);
     expect(calls.filter((c) => c.body.action === 'attach')).toHaveLength(2);
+  });
+
+  it('308 que no avanza: se rinde con un mensaje claro y un número finito de PUT', async () => {
+    const { api } = fakeApi();
+    const put = vi.fn<DrivePutFn>(async () => r(308, 'bytes=0-0'));
+    await expect(run(api, put)).rejects.toThrow(/no avanza/);
+    expect(put).toHaveBeenCalledTimes(VIDEO_MAX_STALLS + 1);
+  });
+
+  it('sesión vencida (404 en la consulta de estado): mensaje claro en español', async () => {
+    const { api } = fakeApi();
+    const put = vi.fn<DrivePutFn>()
+      .mockRejectedValueOnce(new UploadHttpError(0))
+      .mockRejectedValueOnce(new UploadHttpError(404));
+    await expect(run(api, put)).rejects.toThrow('La subida de «v.mp4» venció en Drive: volvé a subir el video.');
+  });
+
+  it('corte de wifi largo: la consulta falla varias veces y sigue desde el Range', async () => {
+    const { api } = fakeApi();
+    const put = vi.fn<DrivePutFn>()
+      .mockRejectedValueOnce(new UploadHttpError(0))
+      .mockRejectedValueOnce(new UploadHttpError(0))
+      .mockRejectedValueOnce(new UploadHttpError(0))
+      .mockRejectedValueOnce(new UploadHttpError(0))
+      .mockRejectedValueOnce(new UploadHttpError(0))
+      .mockResolvedValueOnce(r(308, `bytes=0-${20 * MB - 1}`))
+      .mockResolvedValueOnce(r(308, `bytes=0-${36 * MB - 1}`))
+      .mockResolvedValueOnce(r(200, null, { id: 'F1' }));
+    const res = await run(api, put);
+    expect(res).toBe(VIDEO);
+    expect(put.mock.calls[6][2]).toBe('bytes 20971520-37748735/41943040');
   });
 });

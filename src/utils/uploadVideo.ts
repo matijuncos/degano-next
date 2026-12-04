@@ -2,8 +2,7 @@
 // subida reanudable de Drive (partes de 16 MiB). Las dependencias (API y PUT) se inyectan
 // para testearlo sin navegador (uploadVideo.test.ts).
 import { validateVideoFile, offsetFromRange, VIDEO_CHUNK_BYTES, type EventVideo } from './eventVideos';
-import { MAX_ATTEMPTS } from './uploadRules';
-import { UploadHttpError, isRetryable, withRetry } from './uploadQueue';
+import { UploadHttpError, isRetryable, retryDelayMs, withRetry } from './uploadQueue';
 import { STALL_TIMEOUT_MS, type UploadApi } from './uploadFile';
 
 export type DrivePutResult = { status: number; range: string | null; json: any };
@@ -16,6 +15,9 @@ export type DrivePutFn = (
   onProgress: (loaded: number) => void,
   signal: AbortSignal
 ) => Promise<DrivePutResult>;
+
+/** Fallas seguidas sin avanzar que se toleran (~45 s de corte: 1+3+6*6 s). */
+export const VIDEO_MAX_STALLS = 8;
 
 const abortError = () => {
   const e = new Error('abort');
@@ -49,54 +51,79 @@ export async function uploadVideo(
     retry
   );
 
-  // Consulta cuánto recibió Drive (PUT vacío con "bytes */total")
-  const queryStatus = () =>
-    withRetry(() => put(sessionUrl, null, `bytes */${total}`, () => {}, signal), retry);
+  // Espera entre intentos; cancelar la corta enseguida
+  const wait = (ms: number) =>
+    new Promise<void>((resolve, reject) => {
+      if (signal.aborted) return reject(abortError());
+      const onAbort = () => reject(abortError());
+      signal.addEventListener('abort', onAbort, { once: true });
+      (sleep ?? ((n: number) => new Promise<void>((r) => setTimeout(r, n))))(ms).then(
+        () => {
+          signal.removeEventListener('abort', onAbort);
+          resolve();
+        },
+        (e) => {
+          signal.removeEventListener('abort', onAbort);
+          reject(e);
+        }
+      );
+    });
 
   let fileId: string | null = null;
   let offset = 0;
+  // Fallas seguidas sin avanzar (red cortada, consulta fallida o 308 que no avanza)
   let failures = 0;
+  // Después de un corte se pregunta qué recibió Drive antes de mandar otra parte
+  let needStatus = false;
   while (fileId === null) {
     if (signal.aborted) throw abortError();
     const end = Math.min(offset + VIDEO_CHUNK_BYTES, total);
     const base = offset;
+    const asking = needStatus;
     let res: DrivePutResult;
     try {
-      res = await put(
-        sessionUrl,
-        file.slice(offset, end),
-        `bytes ${offset}-${end - 1}/${total}`,
-        (loaded) => onProgress(Math.min(base + loaded, total), total),
-        signal
-      );
+      res = asking
+        ? await put(sessionUrl, null, `bytes */${total}`, () => {}, signal)
+        : await put(
+            sessionUrl,
+            file.slice(offset, end),
+            `bytes ${offset}-${end - 1}/${total}`,
+            (loaded) => onProgress(Math.min(base + loaded, total), total),
+            signal
+          );
     } catch (err) {
       if (signal.aborted || (err as any)?.name === 'AbortError') throw err;
       if (!isRetryable(err)) {
-        throw new Error(`Drive rechazó el video (${(err as UploadHttpError).status ?? 'error'}). Probá de nuevo.`);
+        const status = (err as UploadHttpError).status;
+        if (asking && (status === 404 || status === 410)) {
+          throw new Error(`La subida de «${file.name}» venció en Drive: volvé a subir el video.`);
+        }
+        throw new Error(`Drive rechazó el video (${status ?? 'error'}). Probá de nuevo.`);
       }
-      // No repetir a ciegas: preguntar qué recibió Drive y seguir desde ahí
       onRetry?.();
       failures++;
-      if (failures >= MAX_ATTEMPTS) throw err;
-      const st = await queryStatus();
-      if (isDone(st)) {
-        fileId = st.json.id;
-        break;
-      }
-      const next = offsetFromRange(st.range);
-      if (next > offset) failures = 0;
-      offset = next;
-      onProgress(offset, total);
+      if (failures >= VIDEO_MAX_STALLS) throw err;
+      needStatus = true;
+      await wait(retryDelayMs(failures));
       continue;
     }
+    needStatus = false;
     if (isDone(res)) {
       fileId = res.json.id;
       break;
     }
     if (res.status === 308) {
-      // Sin Range legible se asume la parte completa
-      const next = res.range ? offsetFromRange(res.range) : end;
-      if (next > offset) failures = 0;
+      // Sin Range legible se asume la parte completa (en la consulta de estado, nada recibido)
+      const next = res.range ? offsetFromRange(res.range) : asking ? 0 : end;
+      if (next > offset) {
+        failures = 0;
+      } else if (!asking) {
+        failures++;
+        if (failures >= VIDEO_MAX_STALLS) {
+          throw new Error(`Drive no avanza con la subida de «${file.name}». Probá de nuevo.`);
+        }
+        await wait(retryDelayMs(failures));
+      }
       offset = next;
       onProgress(offset, total);
       continue;
