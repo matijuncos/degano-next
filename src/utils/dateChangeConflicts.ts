@@ -115,10 +115,14 @@ export type ResolutionError = {
   code: 'not_conflicting' | 'duplicate_to' | 'duplicate_resolution' | 'toId_busy' | 'other_not_allowed' | 'not_stale' | 'missing';
 };
 
-const MAX_CANDIDATES = 8;
 const iso = (v: any) => new Date(v).toISOString();
 
-/** Unidades libres en un rango, del mismo modelo primero y después equivalentes. */
+/**
+ * TODAS las unidades libres en un rango, del mismo modelo primero y después
+ * equivalentes. Sin tope a propósito: los choques del mismo equipo se reparten
+ * esta lista, y el servidor valida lo elegido contra ella. Recortarla deja
+ * equipos sin reemplazo aunque haya stock.
+ */
 function candidatesFor(
   target: { name: string; categoryId: string | null },
   pool: any[],
@@ -136,7 +140,7 @@ function candidatesFor(
   const rank = (units: any[]) => rankUnitsForEvent(units, start, end, ignoreEventId);
   const same = rank(free.filter((u) => u.name === target.name));
   const equivalents = equivalentModels(target.name, target.categoryId, free, rank).flatMap((m) => m.units);
-  return [...same, ...equivalents].slice(0, MAX_CANDIDATES).map((u) => ({
+  return [...same, ...equivalents].map((u) => ({
     _id: String(u._id),
     name: u.name || '',
     code: u.code || '',
@@ -229,6 +233,14 @@ export function buildConflictReport(args: {
   const { eventId, start, end, pool, otherEvents, now } = args;
   const poolById = new Map(pool.map((u) => [String(u._id), u]));
   const inThisEvent = new Set(args.eventEquipmentIds.map(String));
+  // Mismo modelo, categoría y evento destino = misma lista: se calcula una vez
+  const cache = new Map<string, CandidateUnit[]>();
+  const once = (key: unknown[], compute: () => CandidateUnit[]) => {
+    const k = JSON.stringify(key);
+    const list = cache.get(k) ?? compute();
+    cache.set(k, list);
+    return list;
+  };
 
   return args.conflictingIds.flatMap((rawId) => {
     const id = String(rawId);
@@ -254,11 +266,13 @@ export function buildConflictReport(args: {
       };
     });
     const target = { name: eq.name || '', categoryId };
-    const hereCandidates = candidatesFor(target, pool, inThisEvent, start, end, eventId);
+    const hereCandidates = once(['aca', target.name, categoryId], () => candidatesFor(target, pool, inThisEvent, start, end, eventId));
     const only = busyWith.length === 1 ? busyWith[0] : null;
     const other = only && !only.stale && !only.otherEventEnded ? otherEvents.get(only.eventId) : undefined;
     const otherCandidates = other
-      ? candidatesFor(target, pool, new Set([...other.equipmentIds.map(String), ...inThisEvent]), other.start, other.end, other._id)
+      ? once(['otro', other._id, target.name, categoryId], () =>
+          candidatesFor(target, pool, new Set([...other.equipmentIds.map(String), ...inThisEvent]), other.start, other.end, other._id)
+        )
       : [];
     const hereSummary = hereCandidates.length
       ? undefined
@@ -314,17 +328,34 @@ export function defaultResolution(c: DateConflict): ConflictResolution | null {
  * Pre-elegidas de TODOS los choques en una pasada: una unidad que ya se
  * pre-eligió para un equipo no se repite en otro (si no, el servidor rechaza
  * con `duplicate_to`). Sin unidad libre acá cae al otro evento, o null.
+ * Los que terminarían en un EQUIVALENTE esperan a que todos tengan su mismo
+ * modelo: así un equipo no le saca a otro las unidades que necesita.
  */
 export function defaultResolutions(conflicts: DateConflict[]): Map<string, ConflictResolution | null> {
   const taken = new Set<string>();
   const out = new Map<string, ConflictResolution | null>();
-  for (const c of conflicts) {
-    const free = (list: CandidateUnit[]) => list.filter((u) => !taken.has(u._id));
-    const r = defaultResolution({ ...c, hereCandidates: free(c.hereCandidates), otherCandidates: free(c.otherCandidates) });
+  const free = (list: CandidateUnit[]) => list.filter((u) => !taken.has(u._id));
+  const pick = (c: DateConflict) =>
+    defaultResolution({ ...c, hereCandidates: free(c.hereCandidates), otherCandidates: free(c.otherCandidates) });
+  const assign = (c: DateConflict, r: ConflictResolution | null) => {
     if (r && 'toId' in r) taken.add(r.toId);
     out.set(c.equipmentId, r);
+  };
+  const waiting: DateConflict[] = [];
+  for (const c of conflicts) {
+    const r = pick(c);
+    const unit = r && 'toId' in r ? [...c.hereCandidates, ...c.otherCandidates].find((u) => u._id === r.toId) : undefined;
+    if (unit?.isEquivalent) waiting.push(c);
+    else assign(c, r);
   }
+  for (const c of waiting) assign(c, pick(c));
   return out;
+}
+
+/** Buscador de la ventana: por código o nombre de la unidad (no por los carteles de la etiqueta). */
+export function unitMatchesSearch(u: CandidateUnit, search: string): boolean {
+  const q = search.trim().toLowerCase();
+  return !q || `${u.code} ${u.name}`.toLowerCase().includes(q);
 }
 
 /** ¿La misma unidad elegida para dos equipos? */

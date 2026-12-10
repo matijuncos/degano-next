@@ -13,6 +13,7 @@ import {
   isChoiceValid,
   unresolvedAfter,
   noUnitsText,
+  unitMatchesSearch,
   remainingOptionsText,
   validateResolutions,
   applyLocalResolutions,
@@ -108,6 +109,61 @@ describe('buildConflictReport', () => {
     expect(sinEquipo.busyWith[0].stale).toBe(true);
   });
 
+  // Caso real 10/12/2026: 16 bolas de espejos chocaban, había 33 libres y la lista
+  // traía las mismas 8 para todas: desde la novena no se podía elegir unidad
+  describe('muchas unidades del mismo equipo chocan a la vez', () => {
+    const bola = (n: number, uses: any[] = [], name = 'Bola N50') => unit(`${name}-${n}`, name, `BE50-${String(n).padStart(2, '0')}`, uses);
+    const ocupadas = Array.from({ length: 16 }, (_, i) => bola(i + 1, [CUMPLE]));
+    const ids = ocupadas.map((u) => u._id);
+    const masivo = (libres: any[]) =>
+      report({
+        eventEquipmentIds: ids,
+        conflictingIds: ids,
+        pool: [...ocupadas, ...libres],
+        otherEvents: new Map([['cumple', { ...cumpleInfo, equipmentIds: ids }]])
+      });
+
+    it('ofrece TODAS las libres (acá y en el otro evento) y alcanza una distinta para cada una', () => {
+      const r = masivo(Array.from({ length: 33 }, (_, i) => bola(i + 19)));
+      expect(r).toHaveLength(16);
+      for (const c of r) {
+        expect(c.hereCandidates).toHaveLength(33);
+        expect(c.otherCandidates).toHaveLength(33);
+      }
+      const elegidas = Array.from(defaultResolutions(r).values());
+      expect(elegidas.every((x) => x && 'toId' in x)).toBe(true);
+      expect(validateResolutions(r, elegidas as any)).toEqual([]);
+    });
+
+    it('las del mismo modelo se reparten antes que los equivalentes: un modelo no le saca unidades a otro', () => {
+      const n40 = Array.from({ length: 10 }, (_, i) => bola(i + 1, [CUMPLE], 'Bola N40'));
+      const todos = [...ocupadas, ...n40];
+      const r = report({
+        eventEquipmentIds: todos.map((u) => u._id),
+        conflictingIds: todos.map((u) => u._id), // primero las 16 N50, después las 10 N40
+        pool: [
+          ...todos,
+          ...Array.from({ length: 10 }, (_, i) => bola(i + 101)),
+          ...Array.from({ length: 12 }, (_, i) => bola(i + 101, [], 'Bola N40'))
+        ],
+        otherEvents: new Map([['cumple', { ...cumpleInfo, equipmentIds: todos.map((u) => u._id) }]])
+      });
+      const d = defaultResolutions(r);
+      const modeloElegido = (id: string) => String((d.get(id) as any)?.toId ?? '').split('-')[0];
+      expect(n40.map((u) => modeloElegido(u._id))).toEqual(Array(10).fill('Bola N40'));
+      const n50 = ocupadas.map((u) => modeloElegido(u._id));
+      expect(n50.filter((m) => m === 'Bola N50')).toHaveLength(10);
+      expect(n50.filter((m) => m === 'Bola N40')).toHaveLength(2); // solo lo que sobra
+      expect(n50.filter((m) => m === '')).toHaveLength(4);
+    });
+
+    it('tampoco recorta los equivalentes', () => {
+      const r = masivo(Array.from({ length: 20 }, (_, i) => bola(i + 1, [], 'Bola N40')));
+      expect(r[0].hereCandidates).toHaveLength(20);
+      expect(r[0].hereCandidates.every((u) => u.isEquivalent)).toBe(true);
+    });
+  });
+
   it('marca otherStartsLater si el otro evento empieza después que el actual', () => {
     const [c] = report();
     expect(c.busyWith[0].otherStartsLater).toBe(true);
@@ -119,6 +175,16 @@ describe('buildConflictReport', () => {
     const [c] = report({ now: new Date('2026-11-26T22:00:00Z') });
     expect(c.busyWith[0].otherEventInProgress).toBe(true);
     expect(c.busyWith[0].otherEventEnded).toBe(false);
+  });
+});
+
+describe('unitMatchesSearch', () => {
+  const u = { _id: 'x', code: 'BE50-25', name: 'Bola de Espejos | N50', sameDay: false, isEquivalent: false };
+  it('busca por código o nombre, sin importar mayúsculas ni espacios', () => {
+    expect(unitMatchesSearch(u, ' be50-25 ')).toBe(true);
+    expect(unitMatchesSearch(u, 'espejos')).toBe(true);
+    expect(unitMatchesSearch(u, '')).toBe(true);
+    expect(unitMatchesSearch(u, 'BE50-03')).toBe(false);
   });
 });
 

@@ -10,6 +10,7 @@ import {
   hasDuplicateTargets,
   isChoiceValid,
   noUnitsText,
+  unitMatchesSearch,
   remainingOptionsText,
   ConflictChoice,
   CandidateUnit,
@@ -128,11 +129,26 @@ export default function DateConflictModal({
         ml={28}
         placeholder='Elegí la unidad'
         value={current?.action === action ? current.toId ?? null : null}
-        data={list.map((u) => ({
-          value: u._id,
-          label: candidateLabel(u),
-          disabled: takenBy.has(u._id) && takenBy.get(u._id) !== c.equipmentId
-        }))}
+        searchable
+        nothingFoundMessage='Ninguna unidad libre coincide con la búsqueda'
+        // Al tocar el campo se selecciona el texto: se busca sin tener que borrarlo
+        onFocus={(e) => e.currentTarget.select()}
+        filter={({ options, search }) => {
+          // Sin escribir nada, Mantine manda search vacío: se ven todas
+          const ids = new Set(list.filter((u) => unitMatchesSearch(u, search)).map((u) => u._id));
+          return options.filter((o) => 'value' in o && ids.has(o.value));
+        }}
+        data={list.map((u) => {
+          // Tomada por otra tarjeta: se ve cuál, para poder cambiarla allá
+          const owner = takenBy.get(u._id);
+          const taken = !!owner && owner !== c.equipmentId;
+          const ownerConflict = taken ? conflicts.find((x) => x.equipmentId === owner) : undefined;
+          return {
+            value: u._id,
+            label: `${candidateLabel(u)}${taken ? ` · ya elegida para ${ownerConflict?.code || ownerConflict?.name || 'otro equipo'}` : ''}`,
+            disabled: taken
+          };
+        })}
         onChange={(v) => v && setChoice(c.equipmentId, { action, toId: v, otherEventId: otherEventIdOf(c, action) })}
         comboboxProps={{ withinPortal: true }}
         allowDeselect={false}

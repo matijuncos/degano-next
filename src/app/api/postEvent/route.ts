@@ -4,6 +4,7 @@ import clientPromise, { DB_NAME } from '@/lib/mongodb';
 import { NextResponse } from 'next/server';
 import { withAuth, AuthContext } from '@/lib/withAuth';
 import { sanitizeStaffRoleIds } from '@/utils/staffRoles';
+import { withRealStaffNames } from '@/lib/eventStaffServer';
 import { ownFiles } from '@/utils/eventScope';
 import { createHistoryEntries } from '@/utils/equipmentHistoryUtils';
 import { NewEquipment } from '@/components/equipmentStockTable/types';
@@ -45,6 +46,8 @@ export const POST = withAuth(async (context: AuthContext, req: Request) => {
     if ('files' in restBody) restBody.files = ownFiles(restBody.files, restBody.folderId);
     if ('musicFiles' in restBody) restBody.musicFiles = ownFiles(restBody.musicFiles, restBody.folderId);
     const db = client.db(DB_NAME);
+    // Staff: el nombre sale de STAFF según el employeeId (Cobros cuenta por id)
+    if ('staff' in restBody) restBody.staff = await withRealStaffNames(db, restBody.staff);
     // Una categoría nunca se guarda como equipo (pasaba al tocar una subcategoría
     // en la tabla de Equipamiento)
     if (Array.isArray(equipment)) {

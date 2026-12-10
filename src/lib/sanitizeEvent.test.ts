@@ -50,4 +50,12 @@ describe('sanitizeEventForRole', () => {
     expect(event.equipment[0].rentalPrice).toBe(25000);
     expect(sanitizeEventForRole(null, 'viewer')).toBeNull();
   });
+
+  it('el evento completo trae siempre `staff` como lista (el liviano de getEvents no la trae)', () => {
+    // El editor de staff solo deja editar si `staff` es una lista: si arrancara
+    // de un evento liviano (sin staff), guardar pisaría el staff entero
+    expect((sanitizeEventForRole(event, 'manager') as any).staff).toEqual([]);
+    const staff = [{ employeeId: 'a', employeeName: 'Pedro', rol: 'DJ' }];
+    expect((sanitizeEventForRole({ ...event, staff }, 'viewer') as any).staff).toEqual(staff);
+  });
 });

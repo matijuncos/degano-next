@@ -137,6 +137,7 @@ export interface EventModel {
     employeeId: string;
     employeeName: string;
     rol: string;
+    roleIds?: string[]; // roles del catálogo (definen el monto en Cobros)
   }[];
   staffArrivalDate?: string | Date;
   staffArrivalTime?: string;

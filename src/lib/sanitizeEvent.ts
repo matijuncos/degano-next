@@ -52,6 +52,10 @@ export function sanitizeEventForRole<T extends Record<string, any>>(
     equipment: permissions.canViewEquipmentPrices
       ? event.equipment || []
       : stripEquipmentPrices(event.equipment),
-    equipmentPrice: permissions.canViewEquipmentPrices ? event.equipmentPrice : undefined
+    equipmentPrice: permissions.canViewEquipmentPrices ? event.equipmentPrice : undefined,
+    // Siempre una lista en el evento COMPLETO (el liviano de getEvents no la trae):
+    // el editor de staff solo deja editar si es una lista, así nunca arranca de un
+    // evento liviano y pisa el staff entero al guardar
+    staff: Array.isArray(event.staff) ? event.staff : []
   };
 }

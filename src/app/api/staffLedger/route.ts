@@ -86,8 +86,10 @@ async function lockRoleAmount(db: any, employeeId: string, eventId: string, isCa
 // mismo batchId: se ven como un pago y se deshacen juntos. La cuenta no cambia
 // su forma de calcularse.
 async function payLines(ctx: AuthContext, body: any) {
-  const keys: string[] = Array.isArray(body?.chargeKeys) ? body.chargeKeys.filter(isChargeKey).slice(0, 200) : [];
+  const keys: string[] = Array.isArray(body?.chargeKeys) ? Array.from(new Set<string>(body.chargeKeys.filter(isChargeKey))) : [];
   if (!keys.length) return badRequest('Tildá lo que vas a pagar');
+  // Límite de seguridad: se rechaza con aviso, nunca se recorta en silencio
+  if (keys.length > 200) return badRequest('Se pueden pagar hasta 200 renglones juntos. Destildá algunos y hacelo en dos pagos.');
   // Mismas validaciones que cualquier abono (monto > 0, fecha, forma de pago)
   const parsed = parseLedgerInput({ type: 'pago', employeeId: body.employeeId, amount: body.amount, date: body.date, method: body.method });
   if (!parsed.ok) return badRequest(parsed.error);

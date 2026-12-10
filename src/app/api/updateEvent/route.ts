@@ -5,6 +5,7 @@ import { NextResponse } from 'next/server';
 import { withAuth, AuthContext } from '@/lib/withAuth';
 import { withoutFileFields } from '@/utils/eventScope';
 import { sanitizeStaffRoleIds } from '@/utils/staffRoles';
+import { withRealStaffNames } from '@/lib/eventStaffServer';
 import { createHistoryEntries } from '@/utils/equipmentHistoryUtils';
 import { releaseEquipmentFromEvent } from '@/lib/equipmentRelease';
 import { NewEquipment } from '@/components/equipmentStockTable/types';
@@ -99,6 +100,9 @@ export const PUT = withAuth(async (context: AuthContext, req: Request) => {
     }
     // Roles del staff (catálogo): solo ids válidos
     if ('staff' in updateData) updateData.staff = sanitizeStaffRoleIds(updateData.staff);
+    // Staff: el nombre sale de STAFF según el employeeId (Cobros cuenta por id):
+    // nunca queda un nombre que apunta a otra persona
+    if ('staff' in updateData) updateData.staff = await withRealStaffNames(db, updateData.staff);
 
     // GUARD teléfonos: nunca persistir un teléfono ofuscado ('****'). Si un rol
     // sin permiso para ver teléfonos edita el evento, el phoneNumber llega como

@@ -11,8 +11,6 @@ import {
   Box,
   Group,
   Button,
-  Modal,
-  Select,
   Card,
   ActionIcon,
   Badge
@@ -20,8 +18,6 @@ import {
 import { useRouter } from 'next/navigation';
 import { useState, useEffect } from 'react';
 import {
-  IconPlus,
-  IconTrash,
   IconFile,
   IconFileMusic,
   IconVideo,
@@ -30,7 +26,6 @@ import {
   IconFileText,
   IconFileZip,
   IconEye,
-  IconPencil,
   IconNote
 } from '@tabler/icons-react';
 import { Image } from '@mantine/core';
@@ -39,8 +34,8 @@ import useNotification from '@/hooks/useNotification';
 import { findMainCategorySync } from '@/utils/categoryUtils';
 import { groupEquipmentByName } from '@/utils/equipmentGroupUtils';
 import EquipmentNoteModal, { NoteUnit } from '@/components/EquipmentNoteModal/EquipmentNoteModal';
-import RoleMultiSelect from '@/components/StaffRoles/RoleMultiSelect';
-import { preloadStaffRoles } from '@/hooks/useStaffRoles';
+import EventStaffEditor from '@/components/EventStaffEditor/EventStaffEditor';
+import type { EventStaffMember } from '@/utils/eventStaff';
 import { format24Hour } from '@/utils/dateUtils';
 import { getCleanFileName, getFileViewerUrl } from '@/utils/fileUtils';
 import { openS3File } from '@/utils/s3Utils';
@@ -59,13 +54,6 @@ interface FileItem {
   uploadedAt: string;
 }
 
-interface StaffMember {
-  employeeId: string;
-  employeeName: string;
-  rol: string; // para mostrar ("DJ / Sonidista")
-  roleIds?: string[]; // roles del catálogo (definen el monto en Cobros)
-}
-
 const DrawerContent = () => {
   const { selectedEvent, setSelectedEvent } = useDeganoCtx();
   const router = useRouter();
@@ -80,16 +68,6 @@ const DrawerContent = () => {
   // Alquiler: sin videos
   const hasActiveVideos =
     !rental && !!selectedEvent?.folderId && (selectedEvent.videos ?? []).some((v) => v.status === 'active');
-  const [isStaffModalOpen, setIsStaffModalOpen] = useState(false);
-  const [selectedEmployee, setSelectedEmployee] = useState<string | null>(null);
-  // Roles en ESTE evento (los que muestra y cobra Cobros STAFF). Se precargan
-  // con los del perfil. editingStaffIndex != null → el modal edita los roles de
-  // alguien ya asignado. staffRol = texto para mostrar (o el viejo escrito a mano)
-  const [staffRol, setStaffRol] = useState('');
-  const [staffRoleIds, setStaffRoleIds] = useState<string[]>([]);
-  const [editingStaffIndex, setEditingStaffIndex] = useState<number | null>(null);
-  const [employees, setEmployees] = useState<any[]>([]);
-  const [staffMembers, setStaffMembers] = useState<StaffMember[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
 
   const capitalizeFirstLetter = (string: string) => {
@@ -110,37 +88,30 @@ const DrawerContent = () => {
     fetchCategories();
   }, []);
 
-  // Fetch employees for staff selection
-  useEffect(() => {
-    const fetchEmployees = async () => {
-      try {
-        const response = await fetch('/api/employees');
-        const data = await response.json();
-        // La API devuelve el array directamente
-        if (Array.isArray(data)) {
-          setEmployees(data);
-        } else if (data.employees) {
-          setEmployees(data.employees);
-        }
-      } catch (error) {
-        console.error('Error fetching employees:', error);
-      }
-    };
-    fetchEmployees();
-  }, []);
-
-  // Roles de STAFF: se piden al abrir el drawer, antes de abrir el modal de staff
-  const canEditStaff = can('canEditEvents');
-  useEffect(() => {
-    if (canEditStaff) preloadStaffRoles();
-  }, [canEditStaff]);
-
-  // Load staff members from selectedEvent
-  useEffect(() => {
-    if (selectedEvent?.staff) {
-      setStaffMembers(selectedEvent.staff);
+  // Staff: solo `_id` + la lista nueva (regla 10). true = se guardó.
+  const saveStaff = async (staff: EventStaffMember[], successMessage: string) => {
+    if (!selectedEvent?._id) return false;
+    try {
+      setLoadingCursor(true);
+      const response = await fetch('/api/updateEvent', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ _id: selectedEvent._id, staff })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Error al actualizar');
+      // La respuesta no trae los videos (getEvent los agrega al leer): se conservan
+      setSelectedEvent((prev: any) => keepFileLists(data.event, prev));
+      notify({ message: successMessage });
+      return true;
+    } catch (error: any) {
+      notify({ type: 'defaultError', message: error?.message || 'No se pudo guardar el staff' });
+      console.error('Error saving staff:', error);
+      return false;
+    } finally {
+      setLoadingCursor(false);
     }
-  }, [selectedEvent]);
+  };
 
   // Función para obtener el ícono según el tipo de archivo
   const getFileIcon = (mimeType: string, fileName: string) => {
@@ -252,22 +223,6 @@ const DrawerContent = () => {
   };
 
 
-  const closeStaffModal = () => {
-    setIsStaffModalOpen(false);
-    setSelectedEmployee(null);
-    setStaffRol('');
-    setStaffRoleIds([]);
-    setEditingStaffIndex(null);
-  };
-
-  const openEditStaffRol = (index: number) => {
-    setEditingStaffIndex(index);
-    const current = staffMembers[index]?.rol || '';
-    setStaffRol(current === 'Sin rol' ? '' : current);
-    setStaffRoleIds(staffMembers[index]?.roleIds ?? []);
-    setIsStaffModalOpen(true);
-  };
-
   // Notas por equipo (para este evento). Se guardan al instante con un
   // endpoint que actualiza SOLO esa nota (no reenvía el array de equipos).
   const canEditNotes = can('canEditEvents');
@@ -289,112 +244,6 @@ const DrawerContent = () => {
     } catch (error: any) {
       notify({ type: 'defaultError', message: error?.message || 'Error al guardar la nota' });
       return false;
-    } finally {
-      setLoadingCursor(false);
-    }
-  };
-
-  const handleSelectEmployee = (id: string | null) => {
-    setSelectedEmployee(id);
-    const employee = employees.find((emp) => emp._id === id);
-    setStaffRol(employee?.rol || '');
-    setStaffRoleIds(employee?.roleIds ?? []);
-  };
-
-  const saveStaff = async (updatedStaff: StaffMember[], successMessage: string) => {
-    try {
-      setLoadingCursor(true);
-      const response = await fetch('/api/updateEvent', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          _id: selectedEvent?._id,
-          staff: updatedStaff
-        })
-      });
-
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Error al actualizar');
-      setStaffMembers(updatedStaff);
-      // La respuesta no trae los videos (getEvent los agrega al leer): se conservan
-      setSelectedEvent((prev: any) => keepFileLists(data.event, prev));
-      closeStaffModal();
-      notify({ message: successMessage });
-    } catch (error) {
-      notify({ type: 'defaultError' });
-      console.error('Error saving staff:', error);
-    } finally {
-      setLoadingCursor(false);
-    }
-  };
-
-  const handleSaveStaffModal = async () => {
-    const rol = staffRol.trim();
-    const roles = staffRoleIds.length ? { roleIds: staffRoleIds } : {};
-
-    if (editingStaffIndex !== null) {
-      const updatedStaff = staffMembers.map((member, i) =>
-        i === editingStaffIndex ? { ...member, rol, roleIds: staffRoleIds } : member
-      );
-      await saveStaff(updatedStaff, 'Rol actualizado');
-      return;
-    }
-
-    if (!selectedEmployee) {
-      notify({
-        type: 'defaultError',
-        message: 'Por favor selecciona un empleado'
-      });
-      return;
-    }
-
-    const employee = employees.find((emp) => emp._id === selectedEmployee);
-    if (!employee) return;
-
-    // Verificar si el empleado ya está en el staff
-    const alreadyAdded = staffMembers.some(
-      (member) => member.employeeId === employee._id
-    );
-    if (alreadyAdded) {
-      notify({
-        type: 'defaultError',
-        message: 'Este empleado ya está en el staff'
-      });
-      return;
-    }
-
-    const newStaffMember: StaffMember = {
-      employeeId: employee._id,
-      employeeName: employee.fullName,
-      rol,
-      ...roles
-    };
-    await saveStaff([...staffMembers, newStaffMember], 'Staff agregado correctamente');
-  };
-
-  const handleRemoveStaff = async (index: number) => {
-    const updatedStaff = staffMembers.filter((_, i) => i !== index);
-    setStaffMembers(updatedStaff);
-
-    try {
-      setLoadingCursor(true);
-      const response = await fetch('/api/updateEvent', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          _id: selectedEvent?._id,
-          staff: updatedStaff
-        })
-      });
-
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Error al actualizar');
-      // La respuesta no trae los videos (getEvent los agrega al leer): se conservan
-      setSelectedEvent((prev: any) => keepFileLists(data.event, prev));
-      notify({ message: 'Staff eliminado correctamente' });
-    } catch (error) {
-      notify({ type: 'defaultError' });
-      console.error('Error removing staff:', error);
     } finally {
       setLoadingCursor(false);
     }
@@ -598,59 +447,12 @@ const DrawerContent = () => {
           </>
         )}
 
-        {/* SECCIÓN: STAFF */}
-        <Box>
-          <Group justify='space-between' mb='sm'>
-            <Text fw={700} size='md'>
-              Staff
-            </Text>
-            {can('canEditEvents') && (
-              <Button
-                variant='light'
-                size='xs'
-                leftSection={<IconPlus size={14} />}
-                onClick={() => setIsStaffModalOpen(true)}
-              >
-                Agregar
-              </Button>
-            )}
-          </Group>
-          {staffMembers.length > 0 ? (
-            <Stack gap='xs'>
-              {staffMembers.map((member, index) => (
-                <Group key={index} justify='space-between'>
-                  <Box>
-                    <Text size='sm' fw={500}>
-                      {member.employeeName} - {member.rol?.trim() || 'Sin rol'}
-                    </Text>
-                  </Box>
-                  {can('canEditEvents') && (
-                    <Group gap={4} wrap='nowrap'>
-                      <ActionIcon
-                        variant='subtle'
-                        aria-label='Editar rol'
-                        onClick={() => openEditStaffRol(index)}
-                      >
-                        <IconPencil size={16} />
-                      </ActionIcon>
-                      <ActionIcon
-                        color='red'
-                        variant='subtle'
-                        onClick={() => handleRemoveStaff(index)}
-                      >
-                        <IconTrash size={16} />
-                      </ActionIcon>
-                    </Group>
-                  )}
-                </Group>
-              ))}
-            </Stack>
-          ) : (
-            <Text size='sm' c='dimmed'>
-              No hay staff asignado
-            </Text>
-          )}
-        </Box>
+        {/* SECCIÓN: STAFF (persona + roles: lo que cuenta Cobros de STAFF) */}
+        <EventStaffEditor
+          staff={selectedEvent?.staff}
+          canEdit={can('canEditEvents')}
+          onSave={saveStaff}
+        />
 
         <Divider />
 
@@ -1039,51 +841,6 @@ const DrawerContent = () => {
           Ver Evento Completo
         </Button>
       </Stack>
-
-      {/* MODAL: AGREGAR STAFF / EDITAR ROL */}
-      <Modal
-        opened={isStaffModalOpen}
-        onClose={closeStaffModal}
-        title={
-          editingStaffIndex !== null
-            ? `Rol de ${staffMembers[editingStaffIndex]?.employeeName ?? ''}`
-            : 'Agregar Staff'
-        }
-      >
-        <Stack gap='md'>
-          {editingStaffIndex === null && (
-            <Select
-              label='Empleado'
-              placeholder='Seleccionar empleado'
-              data={employees.map((emp) => ({
-                value: emp._id,
-                label: `${emp.rol || 'Sin rol'} - ${emp.fullName}`
-              }))}
-              value={selectedEmployee}
-              onChange={handleSelectEmployee}
-              searchable
-            />
-          )}
-          <RoleMultiSelect
-            label='Rol en este evento'
-            description='Uno o varios. Define el monto en Cobros STAFF.'
-            value={staffRoleIds}
-            legacyText={staffRol}
-            onChange={(ids, label) => {
-              setStaffRoleIds(ids);
-              setStaffRol(label);
-            }}
-          />
-          <Group justify='flex-end'>
-            <Button variant='light' onClick={closeStaffModal}>
-              Cancelar
-            </Button>
-            <Button onClick={handleSaveStaffModal}>
-              {editingStaffIndex !== null ? 'Guardar' : 'Agregar'}
-            </Button>
-          </Group>
-        </Stack>
-      </Modal>
 
       <EquipmentNoteModal
         units={noteUnits}

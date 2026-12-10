@@ -112,7 +112,7 @@
   Run: `npx vitest run src/utils/dateChangeConflicts.test.ts`
   Expected: FAIL (módulo no existe).
 
-- [ ] **Step 3: Implementar `src/utils/dateChangeConflicts.ts`** con las firmas de arriba. Candidatos acá: `pool` del mismo `name` (después misma `categoryId`, vía `equivalentModels`) que no estén en `eventEquipmentIds`, sin baja, con `conflictingUses(start, end, u.scheduledUses, { ignoreEventId: eventId })` vacío, ordenados con `rankUnitsForEvent`. Candidatos en el otro: igual con el rango del otro evento, `ignoreEventId` = el otro, excluyendo sus `equipmentIds`. Hasta 8 candidatos por lista.
+- [ ] **Step 3: Implementar `src/utils/dateChangeConflicts.ts`** con las firmas de arriba. Candidatos acá: `pool` del mismo `name` (después misma `categoryId`, vía `equivalentModels`) que no estén en `eventEquipmentIds`, sin baja, con `conflictingUses(start, end, u.scheduledUses, { ignoreEventId: eventId })` vacío, ordenados con `rankUnitsForEvent`. Candidatos en el otro: igual con el rango del otro evento, `ignoreEventId` = el otro, excluyendo sus `equipmentIds`. SIN tope de candidatos (corregido el 10/12/2026: el tope original de 8 dejaba equipos sin reemplazo con stock libre).
 
 - [ ] **Step 4: Correr y ver que pasan**
 

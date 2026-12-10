@@ -1,6 +1,7 @@
 'use client';
 import 'dayjs/locale/es';
 import EditableData from '@/components/EditableData/EditableData';
+import EventStaffEditor from '@/components/EventStaffEditor/EventStaffEditor';
 import { normalizeCivil, hasCivilContent, CIVIL_INGRESO_FIELDS, CivilIngresoField } from '@/utils/civilCeremony';
 import EditablePayments from '@/components/EditablePayments/EditablePayments';
 import EquipmentTable from '@/components/EquipmentTable/EquipmentTable';
@@ -222,8 +223,9 @@ const MainInformation = ({
   // Función para actualizar el evento
   // Regla 10: se manda SOLO `_id` + lo que cambia. Si un cambio de fechas
   // choca con otro evento, useEventSave abre la ventana para resolverlo.
-  const updateEventData = async (updates: Partial<EventModel>) => {
-    if (!selectedEvent) return;
+  // true = se guardó (lo usa el editor de staff para cerrar su ventana)
+  const updateEventData = async (updates: Partial<EventModel>): Promise<boolean> => {
+    if (!selectedEvent) return false;
     setLoadingCursor(true);
     notify({ loading: true });
     try {
@@ -232,7 +234,7 @@ const MainInformation = ({
         syncDateFields(); // no se guardó: volver a las fechas guardadas
         if (result.cancelled) {
           if (result.error !== 'Cancelado') notify({ type: 'defaultError', message: result.error });
-          return;
+          return false;
         }
         throw new Error(result.error || 'Error al actualizar');
       }
@@ -242,6 +244,7 @@ const MainInformation = ({
       setSelectedEvent((prev: any) => keepFileLists(eventToUse, prev));
       updateEventInList(eventToUse);
       notify();
+      return true;
     } catch (error) {
       syncDateFields();
       notify({
@@ -250,6 +253,7 @@ const MainInformation = ({
         color: 'red'
       });
       console.error('Error updating event:', error);
+      return false;
     } finally {
       setLoadingCursor(false);
     }
@@ -986,41 +990,17 @@ const MainInformation = ({
 
       <Divider my='md' />
 
-      {/* SECCIÓN: STAFF */}
-      {(selectedEvent.staff ||
-        selectedEvent.staffArrivalTime ||
-        selectedEvent.equipmentArrivalTime) && (
-        <>
-          <Text size='lg' fw={700} mb='md'>
-            Staff
-          </Text>
-          {selectedEvent.staff &&
-            selectedEvent.staff.map((staffMember, index) => (
-              <Group
-                align='flex-start'
-                gap='md'
-                wrap='wrap'
-                style={{ width: '100%' }}
-                key={`staff-member-${index}`}
-              >
-                <Box style={{ flex: 1, minWidth: '250px' }}>
-                  <EditableData disabled={!canEditEvents}
-                    type='text'
-                    property={`staff.${index}.employeeName`}
-                    title={`Miembro staff ${index + 1}`}
-                    value={staffMember.employeeName}
-                  />
-                </Box>
-                <Box style={{ flex: 1, minWidth: '250px' }}>
-                  <EditableData disabled={!canEditEvents}
-                    type='text'
-                    property={`staff.${index}.rol`}
-                    title={`Rol miembro staff ${index + 1}`}
-                    value={staffMember.rol}
-                  />
-                </Box>
-              </Group>
-            ))}
+      {/* SECCIÓN: STAFF. Persona y roles se eligen de las listas (Cobros de
+          STAFF cuenta por employeeId y el monto sale de los roleIds): nunca
+          texto libre, que cambiaba lo que se ve pero no a quién se le paga */}
+      <EventStaffEditor
+        variant='page'
+        staff={selectedEvent.staff}
+        canEdit={canEditEvents}
+        onSave={(staff) => updateEventData({ staff })}
+      />
+      <Box mb='md' />
+      <>
           {(staffArrivalDateOnly || equipmentArrivalDateOnly) && (
             <Grid>
               {staffArrivalDateOnly && (
@@ -1083,14 +1063,15 @@ const MainInformation = ({
             </Grid>
           )}
         </>
-      )}
 
       {/* Modal para agregar campos faltantes */}
       <MissingFieldsModal
         opened={isMissingFieldsModalOpen}
         onClose={() => setIsMissingFieldsModalOpen(false)}
         selectedEvent={selectedEvent}
-        onSave={updateEventData}
+        onSave={async (updates) => {
+          await updateEventData(updates);
+        }}
       />
       {/* </Grid.Col> */}
     </Flex>
