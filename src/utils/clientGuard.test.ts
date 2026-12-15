@@ -1,0 +1,110 @@
+import { describe, it, expect } from 'vitest';
+import {
+  isObfuscatedPhone,
+  planClient,
+  clientNotLoadedError,
+  ClientLookup,
+  StoredClient
+} from './clientGuard';
+
+const ana: StoredClient = { _id: 'a1', fullName: 'Ana Pérez', phoneNumber: '3511234567' };
+
+const lookupOf = (clients: StoredClient[]): ClientLookup => ({
+  byId: new Map(clients.map((c) => [c._id, c])),
+  byNamePhone: (name, phone) => clients.find((c) => c.fullName === name && c.phoneNumber === phone)
+});
+
+const manager = { canCreate: false, canViewPhones: false };
+const admin = { canCreate: true, canViewPhones: true };
+
+describe('isObfuscatedPhone', () => {
+  it('detecta solo valores de asteriscos', () => {
+    expect(isObfuscatedPhone('****')).toBe(true);
+    expect(isObfuscatedPhone(' ** ')).toBe(true);
+    expect(isObfuscatedPhone('')).toBe(false);
+    expect(isObfuscatedPhone('351**')).toBe(false);
+    expect(isObfuscatedPhone(undefined)).toBe(false);
+  });
+});
+
+describe('planClient', () => {
+  it('manager elige existente por _id con **** → teléfono real y sin tocar el teléfono en clients', () => {
+    const plan = planClient(
+      { _id: 'a1', fullName: 'Ana Pérez', phoneNumber: '****', rol: 'Madre' },
+      lookupOf([ana]),
+      manager,
+      { updateExisting: true }
+    );
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+    expect(plan.client.phoneNumber).toBe('3511234567');
+    expect(plan.client._id).toBe('a1');
+    expect(plan.insert).toBe(false);
+    expect(plan.update).not.toBeNull();
+    expect(plan.update).not.toHaveProperty('phoneNumber');
+  });
+
+  it('manager con cliente nuevo → error claro', () => {
+    const plan = planClient({ fullName: 'Ana Pérez', phoneNumber: '351999' }, lookupOf([]), manager, {
+      updateExisting: false
+    });
+    expect(plan).toEqual({
+      ok: false,
+      error: 'El cliente "Ana Pérez" no está cargado. Solo un admin puede cargar clientes nuevos.'
+    });
+    expect(clientNotLoadedError('Ana Pérez')).toBe(
+      'El cliente "Ana Pérez" no está cargado. Solo un admin puede cargar clientes nuevos.'
+    );
+  });
+
+  it('admin con cliente nuevo → se inserta', () => {
+    const plan = planClient({ fullName: 'Juan Gómez', phoneNumber: '351999' }, lookupOf([ana]), admin, {
+      updateExisting: false
+    });
+    expect(plan.ok && plan.insert).toBe(true);
+    expect(plan.ok && plan.existing).toBeNull();
+  });
+
+  it('admin nuevo con **** → teléfono vacío', () => {
+    const plan = planClient({ fullName: 'Juan Gómez', phoneNumber: '****' }, lookupOf([]), admin, {
+      updateExisting: false
+    });
+    expect(plan.ok && plan.client.phoneNumber).toBe('');
+  });
+
+  it('reintento: sin _id pero nombre+teléfono coinciden → no duplica', () => {
+    const plan = planClient({ fullName: 'Ana Pérez', phoneNumber: '3511234567' }, lookupOf([ana]), admin, {
+      updateExisting: false
+    });
+    expect(plan.ok && plan.insert).toBe(false);
+    expect(plan.ok && plan.client._id).toBe('a1');
+  });
+
+  it('**** sin _id no busca por nombre+teléfono', () => {
+    const fake: StoredClient = { _id: 'x', fullName: 'Ana Pérez', phoneNumber: '****' };
+    const asManager = planClient({ fullName: 'Ana Pérez', phoneNumber: '****' }, lookupOf([fake]), manager, {
+      updateExisting: false
+    });
+    expect(asManager.ok).toBe(false);
+    const asAdmin = planClient({ fullName: 'Ana Pérez', phoneNumber: '****' }, lookupOf([fake]), admin, {
+      updateExisting: false
+    });
+    expect(asAdmin.ok && asAdmin.insert).toBe(true);
+    expect(asAdmin.ok && asAdmin.client.phoneNumber).toBe('');
+  });
+
+  it('admin edita existente con teléfono nuevo → se actualiza el teléfono', () => {
+    const plan = planClient({ _id: 'a1', fullName: 'Ana Pérez', phoneNumber: '3517777777' }, lookupOf([ana]), admin, {
+      updateExisting: true
+    });
+    expect(plan.ok && plan.client.phoneNumber).toBe('3517777777');
+    expect(plan.ok && plan.update?.phoneNumber).toBe('3517777777');
+  });
+
+  it('sin updateExisting no hay update', () => {
+    const plan = planClient({ _id: 'a1', fullName: 'Ana Pérez', phoneNumber: '3511234567' }, lookupOf([ana]), admin, {
+      updateExisting: false
+    });
+    expect(plan.ok && plan.update).toBeNull();
+  });
+});
