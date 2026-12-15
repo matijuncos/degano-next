@@ -42,6 +42,7 @@ import EventVideos, {
   seedEventVideos
 } from '@/components/EventVideos/EventVideos';
 import { videoExpiresAt, type EventVideo } from '@/utils/eventVideos';
+import { preloadEventCategories } from '@/hooks/useEventCategories';
 import {
   EventKind,
   canChangeKind,
@@ -233,6 +234,11 @@ const NewEventPage = () => {
   }, [user?.sub]);
 
   // Videos de la carpeta del formulario (borrador recuperado o carpeta adoptada):
+  // Lista de categorías (tipo de evento): al montar, así el selector abre sin esperar
+  useEffect(() => {
+    preloadEventCategories();
+  }, []);
+
   // se precargan para que la pestaña Archivos los muestre sin esperar
   useEffect(() => {
     const folderId = event.folderId;
@@ -330,7 +336,7 @@ const NewEventPage = () => {
     ) {
       errors.push('Fecha de finalización');
     }
-    if (!event.type || !event.type.trim()) {
+    if (!event.categoryId || !event.type || !event.type.trim()) {
       errors.push('Tipo de evento');
     }
     if (!event.eventCity || !event.eventCity.trim()) {

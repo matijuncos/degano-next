@@ -75,6 +75,8 @@ export interface EventModel {
   age: string;
   address: string;
   type: string;
+  // Categoría de la lista (event_categories); `type` es una copia de su nombre
+  categoryId?: string;
   company?: string;
   guests: string;
   eventAddress: string;

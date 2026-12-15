@@ -11,6 +11,9 @@ import { combineDateAndTime, toTimeString } from '@/utils/dateUtils';
 import ArrivalLeadWarning from '@/components/ArrivalLeadWarning/ArrivalLeadWarning';
 import { nextArrival, pickerDay } from '@/utils/arrivalSuggestion';
 import { usePermissions } from '@/hooks/usePermissions';
+import CategorySelect from '@/components/EventCategories/CategorySelect';
+import { useEventCategories } from '@/hooks/useEventCategories';
+import { EventCategory, categoryKey } from '@/utils/eventCategories';
 import { venueExists, venueMatchKey, venueNotLoadedError } from '@/utils/venues';
 
 // 'YYYY-MM-DD' → Date (medianoche local) para los estados del formulario
@@ -259,7 +262,7 @@ const EventForm = ({
   const requiredFields: (keyof EventModel)[] = [
     'date',
     'endDate',
-    'type',
+    'categoryId',
     'eventCity',
     'lugar'
   ];
@@ -477,6 +480,27 @@ const EventForm = ({
     }
   };
 
+  // Categoría (tipo de evento) elegida de la lista: el `type` es su nombre
+  const handleCategoryChange = (cat: EventCategory | null) => {
+    const updatedData = { ...eventData, categoryId: cat?._id, type: cat?.name ?? '' };
+    setEventData(updatedData);
+    if (updateEvent) {
+      skipSyncRef.current = true;
+      updateEvent(updatedData);
+    }
+  };
+
+  // Sin categoría todavía: se elige sola la que corresponde al tipo que ya trae el
+  // formulario ("Alquiler" precargado en un alquiler, o un borrador viejo con texto)
+  const { data: categories } = useEventCategories();
+  useEffect(() => {
+    if (!categories || eventData.categoryId) return;
+    const wanted = eventData.eventKind === 'alquiler' && !eventData.type?.trim() ? 'alquiler' : categoryKey(eventData.type);
+    const match = wanted && categories.find((c) => !c.archived && categoryKey(c.name) === wanted);
+    if (match) handleCategoryChange(match);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [categories, eventData.categoryId, eventData.type, eventData.eventKind]);
+
   // Lo escrito coincide con un lugar cargado (sin mayúsculas/espacios de más): se elige ese
   const existingVenueName = (typed: string) =>
     salonObjects.find((s) => venueMatchKey(s.name) === venueMatchKey(typed))?.name as string | undefined;
@@ -547,14 +571,11 @@ const EventForm = ({
           />
         </Grid.Col>
         <Grid.Col span={{ base: 12, sm: 6 }}>
-          <Input
-            type='text'
+          <CategorySelect
             placeholder='Tipo de evento *'
-            name='type'
-            onChange={handleInputChange}
-            autoComplete='off'
-            value={eventData.type}
-            error={validate && !eventData.type}
+            value={eventData.categoryId}
+            onChange={handleCategoryChange}
+            error={validate && !eventData.categoryId}
           />
         </Grid.Col>
         <Grid.Col span={{ base: 12, sm: 6 }}>
