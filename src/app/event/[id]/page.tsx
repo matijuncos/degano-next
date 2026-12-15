@@ -72,6 +72,8 @@ import { detectMissingFields } from '@/utils/fieldUtils';
 import useSWR from 'swr';
 import { usePermissions } from '@/hooks/usePermissions';
 import VenueField, { preloadVenues } from '@/components/VenueField/VenueField';
+import CategoryField from '@/components/EventCategories/CategoryField';
+import { preloadEventCategories } from '@/hooks/useEventCategories';
 import ProtectedAction from '@/components/ProtectedAction/ProtectedAction';
 import { obfuscatePhone, getPermissions } from '@/utils/roleUtils';
 import SortableTimingList from '@/components/TimingForm/SortableTimingList';
@@ -603,12 +605,7 @@ const MainInformation = ({
         </Group>
       )}
 
-      <EditableData disabled={!canEditEvents}
-        type='text'
-        property='type'
-        title='Tipo de evento'
-        value={selectedEvent.type}
-      />
+      <CategoryField event={selectedEvent} disabled={!canEditEvents} />
       {selectedEvent.company && (
         <EditableData disabled={!canEditEvents}
           type='text'
@@ -2389,6 +2386,7 @@ const EventPageContent = () => {
   // La lista de lugares (para cambiar el Lugar) se pide al montar: abrirla no hace requests
   useEffect(() => {
     preloadVenues();
+    preloadEventCategories();
   }, []);
 
   // Fetch event directly from API instead of using cached allEvents
@@ -2612,12 +2610,7 @@ const EventPageContent = () => {
                 title='Teléfono'
                 value={obfuscatePhone(selectedEvent.phoneNumber, role, 'client')}
               />
-              <EditableData disabled={!canEditEvents}
-                type='text'
-                property='type'
-                title='Tipo de evento'
-                value={selectedEvent.type}
-              />
+              <CategoryField event={selectedEvent} disabled={!canEditEvents} />
               <EditableData disabled={!canEditEvents}
                 type='date'
                 property='date'
