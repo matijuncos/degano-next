@@ -71,6 +71,7 @@ import useNotification from '@/hooks/useNotification';
 import { detectMissingFields } from '@/utils/fieldUtils';
 import useSWR from 'swr';
 import { usePermissions } from '@/hooks/usePermissions';
+import VenueField, { preloadVenues } from '@/components/VenueField/VenueField';
 import ProtectedAction from '@/components/ProtectedAction/ProtectedAction';
 import { obfuscatePhone, getPermissions } from '@/utils/roleUtils';
 import SortableTimingList from '@/components/TimingForm/SortableTimingList';
@@ -631,12 +632,7 @@ const MainInformation = ({
       <Text size='lg' fw={700} mb='md'>
         Ubicación
       </Text>
-      <EditableData disabled={!canEditEvents}
-        type='text'
-        property='lugar'
-        title='Lugar'
-        value={selectedEvent.lugar}
-      />
+      <VenueField event={selectedEvent} disabled={!canEditEvents} />
       <EditableData disabled={!canEditEvents}
         type='text'
         property='eventCity'
@@ -2390,6 +2386,11 @@ const EventPageContent = () => {
     />
   ) : null;
 
+  // La lista de lugares (para cambiar el Lugar) se pide al montar: abrirla no hace requests
+  useEffect(() => {
+    preloadVenues();
+  }, []);
+
   // Fetch event directly from API instead of using cached allEvents
   useEffect(() => {
     const fetchEvent = async () => {
@@ -2633,12 +2634,7 @@ const EventPageContent = () => {
               ) : (
                 <></>
               )}
-              <EditableData disabled={!canEditEvents}
-                type='text'
-                property='lugar'
-                title='Lugar'
-                value={selectedEvent.lugar}
-              />
+              <VenueField event={selectedEvent} disabled={!canEditEvents} />
               <EditableData disabled={!canEditEvents}
                 type='text'
                 property='eventAddress'
