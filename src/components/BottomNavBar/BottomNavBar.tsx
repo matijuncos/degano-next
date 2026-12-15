@@ -11,6 +11,7 @@ import {
   IconLayoutKanban,
   IconCash,
   IconReceipt,
+  IconChartBar,
   IconDots
 } from '@tabler/icons-react';
 import { Menu } from '@mantine/core';
@@ -56,7 +57,8 @@ const BottomNavBar = () => {
     // Plata: solo admin
     ...(can('canEditPayments') ? [{ label: 'Cobros STAFF', path: '/cobros-staff', Icon: IconCash }] : []),
     // Solo quien está vinculado a un registro de STAFF
-    ...(employee?.isStaff ? [{ label: 'Mis cobros', path: '/mis-cobros', Icon: IconReceipt }] : [])
+    ...(employee?.isStaff ? [{ label: 'Mis cobros', path: '/mis-cobros', Icon: IconReceipt }] : []),
+    ...(isAdmin ? [{ label: 'Estadísticas', path: '/estadisticas', Icon: IconChartBar }] : [])
   ];
 
   if (!user) return <div className={`${styles.navbar_container} navbar-to-show`} />;

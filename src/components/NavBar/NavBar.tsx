@@ -12,6 +12,7 @@ import {
   IconLayoutKanban,
   IconCash,
   IconReceipt,
+  IconChartBar,
   IconMapPin
 } from '@tabler/icons-react';
 import degano from '../../assets/logo.png';
@@ -56,7 +57,8 @@ const linksList = [
   { icon: IconMapPin, label: 'Lugares', path: '/lugares' },
   { icon: IconLayoutKanban, label: 'Comunicación interna', path: '/tableros' },
   { icon: IconCash, label: 'Cobros STAFF', path: '/cobros-staff' },
-  { icon: IconReceipt, label: 'Mis cobros', path: '/mis-cobros' }
+  { icon: IconReceipt, label: 'Mis cobros', path: '/mis-cobros' },
+  { icon: IconChartBar, label: 'Estadísticas', path: '/estadisticas' }
 ];
 
 function Navbar() {
@@ -103,6 +105,10 @@ function Navbar() {
     // Lugares: lo ven admin y manager (solo el admin modifica)
     if (link.path === '/lugares') {
       return isAdmin || isManager;
+    }
+    // Estadísticas: solo admin
+    if (link.path === '/estadisticas') {
+      return isAdmin;
     }
     // Plata: solo admin
     if (link.path === '/cobros-staff') {
