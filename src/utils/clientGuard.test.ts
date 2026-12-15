@@ -3,6 +3,7 @@ import {
   isObfuscatedPhone,
   planClient,
   clientNotLoadedError,
+  isNewExtraClient,
   ClientLookup,
   StoredClient
 } from './clientGuard';
@@ -106,5 +107,25 @@ describe('planClient', () => {
       updateExisting: false
     });
     expect(plan.ok && plan.update).toBeNull();
+  });
+});
+
+describe('isNewExtraClient', () => {
+  const old = [
+    { _id: 'a1', fullName: 'Ana Pérez', phoneNumber: '351' },
+    { _id: '', fullName: 'Tío Carlos', phoneNumber: '352' }
+  ];
+  it('un extra que ya estaba (por _id) no es nuevo', () => {
+    expect(isNewExtraClient({ _id: 'a1', fullName: 'Ana Pérez', phoneNumber: '****' }, old)).toBe(false);
+  });
+  it('un extra viejo sin _id (eventos anteriores) se reconoce por nombre', () => {
+    expect(isNewExtraClient({ _id: '', fullName: 'Tío Carlos', phoneNumber: '****' }, old)).toBe(false);
+  });
+  it('uno que no estaba es nuevo', () => {
+    expect(isNewExtraClient({ _id: 'b2', fullName: 'Beto', phoneNumber: '353' }, old)).toBe(true);
+    expect(isNewExtraClient({ fullName: 'Beto', phoneNumber: '353' }, old)).toBe(true);
+  });
+  it('sin nombre no se controla', () => {
+    expect(isNewExtraClient({ fullName: '' }, old)).toBe(false);
   });
 });

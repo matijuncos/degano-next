@@ -17,6 +17,9 @@ import { eventKindOf, stripRentalFields } from '@/utils/eventKind';
 import { withoutCategoryItems } from '@/utils/categoryItemGuard';
 import { categoryIdsAmong } from '@/lib/categoryItemGuardServer';
 import { reservationStart } from '@/utils/reservationRange';
+import { ClientInput, ClientPlan, planClient } from '@/utils/clientGuard';
+import { venueNotLoadedError } from '@/utils/venues';
+import { loadClientLookup, venueIsLoaded, insertClient } from '@/lib/eventClientsServer';
 
 // Todos pueden crear eventos según especificación
 export const POST = withAuth(async (context: AuthContext, req: Request) => {
@@ -71,6 +74,49 @@ export const POST = withAuth(async (context: AuthContext, req: Request) => {
     const folderId =
       typeof restBody.folderId === 'string' && restBody.folderId ? restBody.folderId : null;
     const existing = folderId ? await db.collection('events').findOne({ folderId }) : null;
+
+    // CLIENTES Y LUGAR (utils/clientGuard): quien no puede cargarlos solo elige
+    // los que ya existen (403 ANTES de crear nada, así no quedan fantasmas) y un
+    // teléfono ofuscado ('****') nunca se guarda ni pisa el real en `clients`.
+    const perms = getPermissions(context.role);
+    const clientPerms = { canCreate: perms.canCreateClients, canViewPhones: perms.canViewClientPhones };
+    const mainInput: ClientInput | null = restBody.fullName
+      ? {
+          _id: restBody.clientId || existing?.clientId || undefined,
+          fullName: restBody.fullName,
+          phoneNumber: restBody.phoneNumber,
+          email: restBody.email,
+          age: restBody.age,
+          address: restBody.address
+        }
+      : null;
+    const extraInputs: ClientInput[] = Array.isArray(restBody.extraClients)
+      ? restBody.extraClients.filter((ec: any) => ec?.fullName)
+      : [];
+    const [lookup, venueOk] = await Promise.all([
+      loadClientLookup(db, mainInput ? [mainInput, ...extraInputs] : extraInputs),
+      perms.canCreateSalons ? Promise.resolve(true) : venueIsLoaded(db, restBody.lugar)
+    ]);
+    if (!venueOk) {
+      return NextResponse.json({ error: venueNotLoadedError(String(restBody.lugar || '')) }, { status: 403 });
+    }
+    const mainPlan = mainInput ? planClient(mainInput, lookup, clientPerms, { updateExisting: false }) : null;
+    const extraPlans = extraInputs.map((ec) => planClient(ec, lookup, clientPerms, { updateExisting: true }));
+    const refused = [mainPlan, ...extraPlans].find((p) => p && !p.ok);
+    if (refused && !refused.ok) {
+      return NextResponse.json({ error: refused.error }, { status: 403 });
+    }
+    // Id de cada cliente: el existente o uno nuevo (se inserta después de crear el evento)
+    const idFor = (p: ClientPlan) => (p.ok && !p.insert ? String(p.client._id) : new ObjectId().toString());
+    const mainId = mainPlan ? idFor(mainPlan) : null;
+    const extraIds = extraPlans.map(idFor);
+    if (mainPlan?.ok) {
+      restBody.phoneNumber = mainPlan.client.phoneNumber;
+      restBody.clientId = mainId;
+    }
+    if (Array.isArray(restBody.extraClients)) {
+      restBody.extraClients = extraPlans.map((p, i) => (p.ok ? { ...p.client, _id: extraIds[i] } : p));
+    }
 
     // GUARD doble asignación: ningún equipo puede estar reservado por otro
     // evento en esas fechas. Se valida ANTES de crear nada. (En un reintento,
@@ -199,81 +245,19 @@ export const POST = withAuth(async (context: AuthContext, req: Request) => {
       );
     }
 
-    const existingClient = await db
-      .collection('clients')
-      .findOne({ fullName: body.fullName, phoneNumber: body.phoneNumber });
-
-    if (!existingClient) {
-      const clientData: any = {
-        fullName: body.fullName,
-        phoneNumber: body.phoneNumber,
-        age: body.age || '',
-        address: body.address || '',
-        createdAt: new Date(),
-        updatedAt: new Date()
-      };
-      if (body.email) {
-        clientData.email = body.email;
-      }
-      await db.collection('clients').insertOne(clientData);
-    }
-
-    if (Array.isArray(body.extraClients) && body.extraClients.length > 0) {
-      for (const extra of body.extraClients) {
-        const extraId =
-          extra._id && ObjectId.isValid(extra._id)
-            ? new ObjectId(extra._id)
-            : null;
-
-        // Buscar por _id o por fullName + phoneNumber
-        let existingExtra = null;
-        if (extraId) {
-          existingExtra = await db
-            .collection('clients')
-            .findOne({ _id: extraId });
-        } else {
-          existingExtra = await db
-            .collection('clients')
-            .findOne({ fullName: extra.fullName, phoneNumber: extra.phoneNumber });
+    // Clientes nuevos (solo quien puede cargarlos llegó hasta acá) y datos de los
+    // extras existentes. Nunca se escribe un teléfono ofuscado (ver planClient).
+    await Promise.all([
+      ...(mainPlan?.ok && mainPlan.insert && mainId ? [insertClient(db, mainId, mainPlan.client)] : []),
+      ...extraPlans.map((p, i) => {
+        if (!p.ok) return null;
+        if (p.insert) return insertClient(db, extraIds[i], p.client);
+        if (p.update) {
+          return db.collection('clients').updateOne({ _id: new ObjectId(extraIds[i]) }, { $set: p.update });
         }
-
-        // Crear si no existe
-        if (!existingExtra) {
-          const extraClientData: any = {
-            fullName: extra.fullName,
-            phoneNumber: extra.phoneNumber,
-            age: extra.age || '',
-            address: extra.address || '',
-            rol: extra.rol,
-            createdAt: new Date(),
-            updatedAt: new Date()
-          };
-          if (extra.email) {
-            extraClientData.email = extra.email;
-          }
-          await db.collection('clients').insertOne(extraClientData);
-        } else {
-          // Actualizar si ya existe
-          const updateData: any = {
-            fullName: extra.fullName,
-            phoneNumber: extra.phoneNumber,
-            age: extra.age || '',
-            address: extra.address || '',
-            rol: extra.rol,
-            updatedAt: new Date()
-          };
-          if (extra.email) {
-            updateData.email = extra.email;
-          }
-          await db.collection('clients').updateOne(
-            { _id: existingExtra._id },
-            {
-              $set: updateData
-            }
-          );
-        }
-      }
-    }
+        return null;
+      })
+    ]);
 
     return NextResponse.json({ event: sanitizeEventForRole(newEvent, context.role) }, { status: 200 });
   } catch (error) {

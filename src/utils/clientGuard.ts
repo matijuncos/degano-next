@@ -97,3 +97,16 @@ export function planClient(
     update: null
   };
 }
+
+// ¿Este cliente extra se está AGREGANDO al evento? (los que ya estaban no se
+// controlan). Los eventos viejos guardaban los extras sin `_id`: esos se
+// reconocen por nombre entre los extras sin `_id` del evento guardado.
+export function isNewExtraClient(
+  sent: Partial<ClientInput>,
+  oldExtras: Partial<ClientInput>[]
+): boolean {
+  if (!sent?.fullName) return false;
+  const id = sent._id ? String(sent._id) : '';
+  if (id && oldExtras.some((o) => o?._id && String(o._id) === id)) return false;
+  return !oldExtras.some((o) => !o?._id && o?.fullName === sent.fullName);
+}

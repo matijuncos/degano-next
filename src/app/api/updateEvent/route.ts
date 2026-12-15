@@ -18,6 +18,9 @@ import { eventKindOf, sanitizeKindUpdate } from '@/utils/eventKind';
 import { withoutCategoryItems } from '@/utils/categoryItemGuard';
 import { categoryIdsAmong } from '@/lib/categoryItemGuardServer';
 import { reservationStart } from '@/utils/reservationRange';
+import { ClientInput, isNewExtraClient, isObfuscatedPhone, planClient } from '@/utils/clientGuard';
+import { lugarChangeNeedsCheck, venueNotLoadedError } from '@/utils/venues';
+import { loadClientLookup, venueIsLoaded, insertClient } from '@/lib/eventClientsServer';
 import { sumRentalPrice } from '@/utils/equipmentPrices';
 import { bookingConflictMessage } from '@/utils/equipmentSuggestions';
 import {
@@ -108,8 +111,45 @@ export const PUT = withAuth(async (context: AuthContext, req: Request) => {
     // sin permiso para ver teléfonos edita el evento, el phoneNumber llega como
     // '****'; restauramos el real (del evento viejo, o del cliente referenciado)
     // para no corromper el dato. Aplica a cliente principal y clientes extra.
-    const isObfuscatedPhone = (v: any) =>
-      typeof v === 'string' && /^\*+$/.test(v.trim());
+    const perms = getPermissions(context.role);
+
+    // LUGAR: quien no puede cargar lugares solo elige uno con ficha. Solo se
+    // controla si el cuerpo CAMBIA el lugar (un evento viejo con un lugar sin
+    // ficha se sigue pudiendo editar).
+    if (
+      !perms.canCreateSalons &&
+      lugarChangeNeedsCheck(updateData, oldEvent?.lugar) &&
+      !(await venueIsLoaded(db, updateData.lugar))
+    ) {
+      return NextResponse.json({ error: venueNotLoadedError(String(updateData.lugar || '')) }, { status: 403 });
+    }
+
+    // CLIENTES EXTRA NUEVOS en el evento (los que no estaban): solo existentes
+    // para quien no puede cargar clientes; el admin los carga en `clients`.
+    const oldExtras: ClientInput[] = Array.isArray(oldEvent?.extraClients) ? oldEvent!.extraClients : [];
+    if (Array.isArray(updateData.extraClients)) {
+      const newInputs: ClientInput[] = updateData.extraClients.filter((ec: any) => isNewExtraClient(ec, oldExtras));
+      if (newInputs.length) {
+        const lookup = await loadClientLookup(db, newInputs);
+        const clientPerms = { canCreate: perms.canCreateClients, canViewPhones: perms.canViewClientPhones };
+        const plans = new Map(
+          newInputs.map((ec) => [ec, planClient(ec, lookup, clientPerms, { updateExisting: false })] as const)
+        );
+        for (const p of plans.values()) {
+          if (!p.ok) return NextResponse.json({ error: p.error }, { status: 403 });
+        }
+        updateData.extraClients = await Promise.all(
+          updateData.extraClients.map(async (ec: any) => {
+            const p = plans.get(ec);
+            if (!p || !p.ok) return ec;
+            if (!p.insert) return p.client;
+            const id = new ObjectId().toString();
+            await insertClient(db, id, p.client);
+            return { ...p.client, _id: id };
+          })
+        );
+      }
+    }
 
     if (isObfuscatedPhone(updateData.phoneNumber)) {
       updateData.phoneNumber = oldEvent?.phoneNumber ?? '';
