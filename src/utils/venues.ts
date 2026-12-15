@@ -174,3 +174,17 @@ export function lugarChangeNeedsCheck(body: { lugar?: unknown }, oldLugar: strin
 
 export const venueNotLoadedError = (name: string) =>
   `El lugar "${name}" no está cargado. Pedile a un admin que lo cree en Lugares.`;
+
+// Ficha de lugar armada con los datos del lugar que tiene el evento (al crear el
+// lugar desde la página del evento: no se pierde ningún dato, ni el link de Maps)
+export function salonFromEvent(name: string, ev: Record<string, any>): Omit<Salon, '_id'> {
+  return {
+    name,
+    city: ev.eventCity || '',
+    province: ev.eventProvince || '',
+    address: ev.eventAddress || '',
+    contactName: ev.venueContactName || '',
+    contactPhone: ev.venueContactPhone || '',
+    mapsUrl: ev.venueMapsUrl || ''
+  };
+}

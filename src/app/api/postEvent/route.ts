@@ -17,7 +17,7 @@ import { eventKindOf, stripRentalFields } from '@/utils/eventKind';
 import { withoutCategoryItems } from '@/utils/categoryItemGuard';
 import { categoryIdsAmong } from '@/lib/categoryItemGuardServer';
 import { reservationStart } from '@/utils/reservationRange';
-import { ClientInput, ClientPlan, planClient } from '@/utils/clientGuard';
+import { ClientInput, clientIdFor, planClient } from '@/utils/clientGuard';
 import { venueNotLoadedError } from '@/utils/venues';
 import { loadClientLookup, venueIsLoaded, insertClient } from '@/lib/eventClientsServer';
 
@@ -93,6 +93,9 @@ export const POST = withAuth(async (context: AuthContext, req: Request) => {
     const extraInputs: ClientInput[] = Array.isArray(restBody.extraClients)
       ? restBody.extraClients.filter((ec: any) => ec?.fullName)
       : [];
+    if (!perms.canCreateSalons && !String(restBody.lugar || '').trim()) {
+      return NextResponse.json({ error: 'Falta el lugar del evento' }, { status: 400 });
+    }
     const [lookup, venueOk] = await Promise.all([
       loadClientLookup(db, mainInput ? [mainInput, ...extraInputs] : extraInputs),
       perms.canCreateSalons ? Promise.resolve(true) : venueIsLoaded(db, restBody.lugar)
@@ -106,10 +109,15 @@ export const POST = withAuth(async (context: AuthContext, req: Request) => {
     if (refused && !refused.ok) {
       return NextResponse.json({ error: refused.error }, { status: 403 });
     }
-    // Id de cada cliente: el existente o uno nuevo (se inserta después de crear el evento)
-    const idFor = (p: ClientPlan) => (p.ok && !p.insert ? String(p.client._id) : new ObjectId().toString());
-    const mainId = mainPlan ? idFor(mainPlan) : null;
-    const extraIds = extraPlans.map(idFor);
+    // Id de cada cliente: el existente o uno nuevo. En un REINTENTO se reusan los
+    // ids que el evento ya tiene, así el evento y `clients` siempre coinciden.
+    const newId = () => new ObjectId().toString();
+    const existingExtras: any[] = Array.isArray(existing?.extraClients) ? existing!.extraClients : [];
+    const mainId = mainPlan ? clientIdFor(mainPlan, existing?.clientId ? String(existing.clientId) : undefined, newId) : null;
+    const extraIds = extraPlans.map((p, i) => {
+      const prev = existingExtras.find((e) => e?._id && e.fullName === extraInputs[i].fullName);
+      return clientIdFor(p, prev ? String(prev._id) : undefined, newId);
+    });
     if (mainPlan?.ok) {
       restBody.phoneNumber = mainPlan.client.phoneNumber;
       restBody.clientId = mainId;
@@ -146,6 +154,19 @@ export const POST = withAuth(async (context: AuthContext, req: Request) => {
       ...(!_id && { createdAt: timestamp }),
       updatedAt: timestamp
     };
+    // Los clientes van ANTES del evento: si la request se corta después, el
+    // evento nunca apunta a un cliente que no existe (los upserts no duplican).
+    await Promise.all([
+      ...(mainPlan?.ok && mainPlan.insert && mainId ? [insertClient(db, mainId, mainPlan.client)] : []),
+      ...extraPlans.map((p, i) => {
+        if (!p.ok) return null;
+        if (p.insert) return insertClient(db, extraIds[i], p.client);
+        if (p.update) {
+          return db.collection('clients').updateOne({ _id: new ObjectId(extraIds[i]) }, { $set: p.update });
+        }
+        return null;
+      })
+    ]);
     let newEvent = existing;
     if (!newEvent) {
       const event = await db.collection('events').insertOne(document);
@@ -245,19 +266,6 @@ export const POST = withAuth(async (context: AuthContext, req: Request) => {
       );
     }
 
-    // Clientes nuevos (solo quien puede cargarlos llegó hasta acá) y datos de los
-    // extras existentes. Nunca se escribe un teléfono ofuscado (ver planClient).
-    await Promise.all([
-      ...(mainPlan?.ok && mainPlan.insert && mainId ? [insertClient(db, mainId, mainPlan.client)] : []),
-      ...extraPlans.map((p, i) => {
-        if (!p.ok) return null;
-        if (p.insert) return insertClient(db, extraIds[i], p.client);
-        if (p.update) {
-          return db.collection('clients').updateOne({ _id: new ObjectId(extraIds[i]) }, { $set: p.update });
-        }
-        return null;
-      })
-    ]);
 
     return NextResponse.json({ event: sanitizeEventForRole(newEvent, context.role) }, { status: 200 });
   } catch (error) {

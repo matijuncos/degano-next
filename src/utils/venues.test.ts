@@ -12,7 +12,8 @@ import {
   possibleDuplicates,
   venueExists,
   lugarChangeNeedsCheck,
-  venueNotLoadedError
+  venueNotLoadedError,
+  salonFromEvent
 } from './venues';
 
 describe('nombres de lugar', () => {
@@ -125,5 +126,28 @@ describe('venueExists / lugarChangeNeedsCheck', () => {
     expect(venueNotLoadedError('Quinta')).toBe(
       'El lugar "Quinta" no está cargado. Pedile a un admin que lo cree en Lugares.'
     );
+  });
+});
+
+describe('salonFromEvent', () => {
+  it('arma la ficha con TODOS los datos del lugar del evento, incluido el link de Maps', () => {
+    expect(
+      salonFromEvent('Quinta X', {
+        eventCity: 'Córdoba',
+        eventProvince: 'Córdoba',
+        eventAddress: 'Calle 1',
+        venueContactName: 'Juan',
+        venueContactPhone: '351',
+        venueMapsUrl: 'https://maps.app.goo.gl/abc'
+      })
+    ).toEqual({
+      name: 'Quinta X',
+      city: 'Córdoba',
+      province: 'Córdoba',
+      address: 'Calle 1',
+      contactName: 'Juan',
+      contactPhone: '351',
+      mapsUrl: 'https://maps.app.goo.gl/abc'
+    });
   });
 });

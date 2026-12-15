@@ -4,6 +4,7 @@ import {
   planClient,
   clientNotLoadedError,
   isNewExtraClient,
+  clientIdFor,
   ClientLookup,
   StoredClient
 } from './clientGuard';
@@ -41,8 +42,25 @@ describe('planClient', () => {
     expect(plan.client.phoneNumber).toBe('3511234567');
     expect(plan.client._id).toBe('a1');
     expect(plan.insert).toBe(false);
-    expect(plan.update).not.toBeNull();
-    expect(plan.update).not.toHaveProperty('phoneNumber');
+    // quien no puede cargar clientes tampoco modifica sus fichas
+    expect(plan.update).toBeNull();
+  });
+
+  it('manager elige existente y le cambia el nombre → queda el nombre de la ficha', () => {
+    const plan = planClient({ _id: 'a1', fullName: 'Pedro Gómez', phoneNumber: '****' }, lookupOf([ana]), manager, {
+      updateExisting: true
+    });
+    expect(plan.ok && plan.client.fullName).toBe('Ana Pérez');
+    expect(plan.ok && plan.update).toBeNull();
+  });
+
+  it('extra sin teléfono ya cargado se reconoce por nombre (no se duplica)', () => {
+    const sinTel: StoredClient = { _id: 's1', fullName: 'Tío Carlos', phoneNumber: '' };
+    const plan = planClient({ fullName: 'Tío Carlos', phoneNumber: '' }, lookupOf([sinTel]), admin, {
+      updateExisting: false
+    });
+    expect(plan.ok && plan.insert).toBe(false);
+    expect(plan.ok && plan.client._id).toBe('s1');
   });
 
   it('manager con cliente nuevo → error claro', () => {
@@ -127,5 +145,19 @@ describe('isNewExtraClient', () => {
   });
   it('sin nombre no se controla', () => {
     expect(isNewExtraClient({ fullName: '' }, old)).toBe(false);
+  });
+});
+
+describe('clientIdFor', () => {
+  const existingPlan = planClient({ _id: 'a1', fullName: 'Ana Pérez' }, lookupOf([ana]), admin, { updateExisting: false });
+  const insertPlan = planClient({ fullName: 'Nuevo', phoneNumber: '351' }, lookupOf([]), admin, { updateExisting: false });
+  it('existente → su id', () => {
+    expect(clientIdFor(existingPlan, 'r9', () => 'n1')).toBe('a1');
+  });
+  it('nuevo en un reintento → reusa el id que ya tiene el evento', () => {
+    expect(clientIdFor(insertPlan, 'r9', () => 'n1')).toBe('r9');
+  });
+  it('nuevo sin evento previo → id nuevo', () => {
+    expect(clientIdFor(insertPlan, undefined, () => 'n1')).toBe('n1');
   });
 });

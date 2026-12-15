@@ -12,7 +12,7 @@ import { useEventSave } from '@/components/DateConflictModal/DateConflictProvide
 import { usePermissions } from '@/hooks/usePermissions';
 import useNotification from '@/hooks/useNotification';
 import { keepFileLists } from '@/utils/eventFileAppend';
-import { Salon, eventSetFromSalon, venueExists } from '@/utils/venues';
+import { Salon, eventSetFromSalon, salonFromEvent, venueExists } from '@/utils/venues';
 
 const SALONS_KEY = '/api/salons';
 const NEW_PREFIX = '__new__:';
@@ -69,14 +69,8 @@ export default function VenueField({ event, disabled }: { event: any; disabled?:
     const res = await fetch(SALONS_KEY, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name,
-        city: event.eventCity || '',
-        province: event.eventProvince || '',
-        address: event.eventAddress || '',
-        contactName: event.venueContactName || '',
-        contactPhone: event.venueContactPhone || ''
-      })
+      // Con todos los datos del lugar del evento (incluido el link de Maps)
+      body: JSON.stringify(salonFromEvent(name, event))
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data?.salon) {

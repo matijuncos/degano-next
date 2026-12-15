@@ -12,8 +12,12 @@ export async function loadClientLookup(db: Db, inputs: ClientInput[]): Promise<C
     .filter((id) => ObjectId.isValid(id))
     .map((id) => new ObjectId(id));
   const pairs = inputs
-    .filter((c) => c?.fullName && c.phoneNumber && !isObfuscatedPhone(c.phoneNumber))
-    .map((c) => ({ fullName: c.fullName, phoneNumber: c.phoneNumber }));
+    .filter((c) => c?.fullName && !isObfuscatedPhone(c.phoneNumber))
+    .map((c) =>
+      c.phoneNumber
+        ? { fullName: c.fullName, phoneNumber: c.phoneNumber }
+        : { fullName: c.fullName, phoneNumber: { $in: ['', null] } }
+    );
   const or: Record<string, unknown>[] = [];
   if (ids.length) or.push({ _id: { $in: ids } });
   or.push(...pairs);
@@ -31,7 +35,7 @@ export async function loadClientLookup(db: Db, inputs: ClientInput[]): Promise<C
   return {
     byId: new Map(clients.map((c) => [c._id, c])),
     byNamePhone: (fullName, phone) =>
-      clients.find((c) => c.fullName === fullName && c.phoneNumber === phone)
+      clients.find((c) => c.fullName === fullName && (c.phoneNumber ?? '') === phone)
   };
 }
 

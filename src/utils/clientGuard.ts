@@ -59,14 +59,19 @@ export function planClient(
   const id = input._id ? String(input._id) : '';
   const existing =
     (id && lookup.byId.get(id)) ||
-    (!hidden && sentPhone ? lookup.byNamePhone(input.fullName, sentPhone) : undefined) ||
+    // Por nombre + teléfono (también sin teléfono: así un reintento no duplica un
+    // extra cargado sin teléfono). Nunca con un teléfono ofuscado.
+    (!hidden ? lookup.byNamePhone(input.fullName, sentPhone) : undefined) ||
     null;
 
   if (existing) {
     const keepRealPhone = hidden || !perms.canViewPhones;
     const phoneNumber = keepRealPhone ? existing.phoneNumber ?? '' : sentPhone;
+    // Quien no puede cargar clientes tampoco modifica sus fichas (renombrar un
+    // cliente elegido sería crear otro pisando al existente)
+    const fullName = perms.canCreate ? input.fullName : existing.fullName;
     let update: Record<string, unknown> | null = null;
-    if (opts.updateExisting) {
+    if (opts.updateExisting && perms.canCreate) {
       update = {
         fullName: input.fullName,
         age: input.age || '',
@@ -79,7 +84,7 @@ export function planClient(
     }
     return {
       ok: true,
-      client: { ...input, _id: existing._id, phoneNumber },
+      client: { ...input, _id: existing._id, fullName, phoneNumber },
       existing,
       insert: false,
       update
@@ -109,4 +114,12 @@ export function isNewExtraClient(
   const id = sent._id ? String(sent._id) : '';
   if (id && oldExtras.some((o) => o?._id && String(o._id) === id)) return false;
   return !oldExtras.some((o) => !o?._id && o?.fullName === sent.fullName);
+}
+
+// Id del cliente en el evento: el del existente; si es nuevo, el que el evento ya
+// tiene guardado (reintento de postEvent: así el evento y `clients` coinciden), o
+// uno nuevo.
+export function clientIdFor(plan: ClientPlan, reuseId: string | undefined, newId: () => string): string {
+  if (plan.ok && !plan.insert && plan.client._id) return String(plan.client._id);
+  return reuseId || newId();
 }

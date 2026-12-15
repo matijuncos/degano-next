@@ -520,7 +520,7 @@ const ClientForm = ({
                 autoComplete='off'
                 error={validate && !clientData.fullName}
                 value={clientData.fullName || ''}
-                disabled={!isNewClient && !selectedClientId}
+                disabled={(!isNewClient && !selectedClientId) || (!isNewClient && !canCreateClients)}
               />
               <Input
                 placeholder='Teléfono *'
@@ -710,7 +710,7 @@ const ClientForm = ({
               error={validateExtra && !extraClientData.fullName}
               value={extraClientData.fullName}
               onChange={handleExtraInputChange}
-              disabled={!isNewExtraClient && !selectedExtraClientId}
+              disabled={(!isNewExtraClient && !selectedExtraClientId) || (!!extraClientData._id && !canCreateClients)}
             />
             <Input
               placeholder='Teléfono'

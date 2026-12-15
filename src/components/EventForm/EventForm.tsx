@@ -11,7 +11,7 @@ import { combineDateAndTime, toTimeString } from '@/utils/dateUtils';
 import ArrivalLeadWarning from '@/components/ArrivalLeadWarning/ArrivalLeadWarning';
 import { nextArrival, pickerDay } from '@/utils/arrivalSuggestion';
 import { usePermissions } from '@/hooks/usePermissions';
-import { venueExists, venueNotLoadedError } from '@/utils/venues';
+import { venueExists, venueMatchKey, venueNotLoadedError } from '@/utils/venues';
 
 // 'YYYY-MM-DD' → Date (medianoche local) para los estados del formulario
 const dayToLocalDate = (day: string): Date => {
@@ -81,7 +81,8 @@ const EventForm = ({
   const [salons, setSalons] = useState<string[]>([]);
   const [salonObjects, setSalonObjects] = useState<any[]>([]); // Objetos completos de salones
   const [originalSalons, setOriginalSalons] = useState<string[]>([]); // Lista original de la BD
-  const [loadingSalons, setLoadingSalons] = useState(false);
+  const [loadingSalons, setLoadingSalons] = useState(true);
+  const [salonsLoaded, setSalonsLoaded] = useState(false);
   const [searchValue, setSearchValue] = useState('');
   // Lugares nuevos: solo admin (crea la ficha en Lugares). El resto elige de la lista.
   const { can } = usePermissions();
@@ -106,6 +107,7 @@ const EventForm = ({
             .sort((a: string, b: string) => a.localeCompare(b));
           setSalons(salonNames);
           setOriginalSalons(salonNames); // Guardar lista original
+          setSalonsLoaded(true);
         }
       } catch (error) {
         console.error('Error fetching salons:', error);
@@ -432,10 +434,57 @@ const EventForm = ({
     s => s.name === eventData.lugar
   )?.mapsUrl;
 
+  // Elegir un lugar de la lista: copia sus datos al evento
+  const handleVenueSelect = (value: string | null) => {
+    setUnknownVenue('');
+    // Buscar si el salón seleccionado existe en la BD
+    const selectedSalon = salonObjects.find(s => s.name === value);
+
+    let updatedData = { ...eventData, lugar: value || '' };
+
+    // Si es un salón existente, autocompletar los campos con los datos del salón
+    // Si el salón no tiene esos datos, blanquearlos
+    if (selectedSalon) {
+      updatedData = {
+        ...updatedData,
+        eventCity: selectedSalon.city || '',
+        eventProvince: selectedSalon.province || '',
+        eventAddress: selectedSalon.address || '',
+        // Siempre usar los datos del salón (aunque sean vacíos)
+        venueContactName: selectedSalon.contactName || '',
+        venueContactPhone: selectedSalon.contactPhone || '',
+        venueMapsUrl: selectedSalon.mapsUrl || ''
+      };
+    } else {
+      // Si no es un salón existente (nuevo), limpiar los campos
+      updatedData = {
+        ...updatedData,
+        eventCity: '',
+        eventProvince: '',
+        eventAddress: '',
+        venueContactName: '',
+        venueContactPhone: '',
+        venueMapsUrl: ''
+      };
+    }
+
+    setEventData(updatedData);
+    setSearchValue('');
+    // Guardar en el padre inmediatamente
+    if (updateEvent) {
+      skipSyncRef.current = true;
+      updateEvent(updatedData);
+    }
+  };
+
+  // Lo escrito coincide con un lugar cargado (sin mayúsculas/espacios de más): se elige ese
+  const existingVenueName = (typed: string) =>
+    salonObjects.find((s) => venueMatchKey(s.name) === venueMatchKey(typed))?.name as string | undefined;
+
   // Aviso de lugar sin ficha para quien no puede crearlo (también un lugar que
   // venía de un borrador). Mientras cargan los lugares no se avisa.
-  const venueWarning = !canCreateSalons && !loadingSalons
-    ? unknownVenue
+  const venueWarning = !canCreateSalons && salonsLoaded
+    ? unknownVenue && !venueExists(unknownVenue, salonObjects)
       ? venueNotLoadedError(unknownVenue)
       : eventData.lugar && !venueExists(eventData.lugar, salonObjects)
         ? venueNotLoadedError(eventData.lugar)
@@ -443,7 +492,8 @@ const EventForm = ({
     : null;
 
   const next = async () => {
-    if (!canCreateSalons && eventData.lugar && !venueExists(eventData.lugar, salonObjects)) {
+    // Sin la lista (cargando o falló) no se bloquea acá: el servidor igual lo controla
+    if (!canCreateSalons && salonsLoaded && eventData.lugar && !venueExists(eventData.lugar, salonObjects)) {
       setUnknownVenue(eventData.lugar);
       return;
     }
@@ -540,52 +590,17 @@ const EventForm = ({
             name='lugar'
             data={salons}
             value={eventData.lugar}
-            onChange={(value) => {
-              setUnknownVenue('');
-              // Buscar si el salón seleccionado existe en la BD
-              const selectedSalon = salonObjects.find(s => s.name === value);
-
-              let updatedData = { ...eventData, lugar: value || '' };
-
-              // Si es un salón existente, autocompletar los campos con los datos del salón
-              // Si el salón no tiene esos datos, blanquearlos
-              if (selectedSalon) {
-                updatedData = {
-                  ...updatedData,
-                  eventCity: selectedSalon.city || '',
-                  eventProvince: selectedSalon.province || '',
-                  eventAddress: selectedSalon.address || '',
-                  // Siempre usar los datos del salón (aunque sean vacíos)
-                  venueContactName: selectedSalon.contactName || '',
-                  venueContactPhone: selectedSalon.contactPhone || '',
-                  venueMapsUrl: selectedSalon.mapsUrl || ''
-                };
-              } else {
-                // Si no es un salón existente (nuevo), limpiar los campos
-                updatedData = {
-                  ...updatedData,
-                  eventCity: '',
-                  eventProvince: '',
-                  eventAddress: '',
-                  venueContactName: '',
-                  venueContactPhone: '',
-                  venueMapsUrl: ''
-                };
-              }
-
-              setEventData(updatedData);
-              setSearchValue('');
-              // Guardar en el padre inmediatamente
-              if (updateEvent) {
-                skipSyncRef.current = true;
-                updateEvent(updatedData);
-              }
-            }}
+            onChange={handleVenueSelect}
             searchable
             searchValue={searchValue}
             onSearchChange={setSearchValue}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && searchValue.trim() && !salons.includes(searchValue.trim())) {
+                const known = existingVenueName(searchValue);
+                if (known) {
+                  handleVenueSelect(known);
+                  return;
+                }
                 if (!canCreateSalons) {
                   setUnknownVenue(searchValue.trim());
                   return;
@@ -605,6 +620,11 @@ const EventForm = ({
             onBlur={() => {
               // Si hay un valor escrito que no está en la lista, agregarlo
               if (searchValue.trim() && !salons.includes(searchValue.trim())) {
+                const known = existingVenueName(searchValue);
+                if (known) {
+                  handleVenueSelect(known);
+                  return;
+                }
                 if (!canCreateSalons) {
                   setUnknownVenue(searchValue.trim());
                   return;
