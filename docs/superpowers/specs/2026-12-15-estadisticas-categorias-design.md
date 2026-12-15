@@ -163,3 +163,11 @@ equipos, stock parado, insights. El endpoint solo junta datos y llama a estas fu
 - Pantalla de categorías como pestaña dentro de Estadísticas.
 - Dona: 6 + "Resto", lista completa al lado.
 - En la página del evento, el Lugar pasa a lista para todos los roles (el admin puede crear desde ahí).
+
+## Orden del deploy a prod (OBLIGATORIO)
+
+1. **Antes del deploy**: `npx tsx scripts/migrate-event-categories.ts --db=degano-app` (simulación), revisar, y `--apply`. Crea las 14 categorías (con su clave única) y asigna las de los eventos viejos. Sin esto, el manager no puede crear eventos (la lista estaría vacía).
+2. Deploy.
+3. Admin: Administrar tipos de evento → "Sin categoría" para asignar lo que quedó (cuando Juan defina Egresados, escolares, etc.).
+4. Opcional: `scripts/fix-obfuscated-phones.ts --db=degano-app` (simulación → `--apply`) y `scripts/report-venues-without-record.ts --db=degano-app`.
+Una pestaña abierta con la versión anterior sigue pudiendo crear eventos si su "Tipo" coincide con una categoría.

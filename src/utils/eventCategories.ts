@@ -74,7 +74,14 @@ export function resolveCategoryUpdate(
 ): CategoryUpdate {
   const id = typeof body.categoryId === 'string' ? body.categoryId : '';
   if (!id) {
-    if (opts.required) return { ok: false, error: 'Elegí la categoría del evento' };
+    if (opts.required) {
+      // Transición: una pestaña con la versión anterior manda solo el texto. Si
+      // coincide exacto con una categoría activa, se usa esa.
+      const key = categoryKey(typeof body.type === 'string' ? body.type : '');
+      const byName = key ? cats.find((c) => !c.archived && categoryKey(c.name) === key) : undefined;
+      if (byName) return { ok: true, set: { categoryId: byName._id, type: byName.name }, dropType: false };
+      return { ok: false, error: 'Elegí la categoría del evento' };
+    }
     return { ok: true, set: {}, dropType: !!old?.categoryId };
   }
   const cat = cats.find((c) => c._id === id);
@@ -109,8 +116,9 @@ export function categoryForOldType(
   type: string | null | undefined,
   eventKind: string | null | undefined
 ): string | null {
-  if (eventKind === 'alquiler') return 'Alquiler';
   const key = categoryKey(type);
+  // Un alquiler va a Alquiler solo si no tiene una descripción propia (no se pierde el texto)
+  if (eventKind === 'alquiler') return !key || key === 'alquiler' ? 'Alquiler' : null;
   if (OLD_TYPE_MAP[key]) return OLD_TYPE_MAP[key];
   const age = key.match(/^cump(?:le|e)anos de (\d+)$/)?.[1];
   if (age && BIRTHDAY_AGES.has(age)) return `Cumpleaños de ${age}`;

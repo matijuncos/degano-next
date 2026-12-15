@@ -17,6 +17,14 @@ import { EventCategory, categoryKey } from '@/utils/eventCategories';
 import CategorySelect from './CategorySelect';
 
 const UNCATEGORIZED_KEY = `${EVENT_CATEGORIES_KEY}?uncategorized=1`;
+const COUNTS_KEY = `${EVENT_CATEGORIES_KEY}?withCounts=1`;
+
+const fetchCounts = async (url: string): Promise<Record<string, number>> => {
+  const res = await fetch(url);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.error || 'No se pudieron cargar las cantidades');
+  return data.counts ?? {};
+};
 
 interface UncategorizedEvent {
   _id: string;
@@ -60,6 +68,8 @@ export default function EventCategoriesModal({ opened, onClose }: { opened: bool
 
 function CategoryList() {
   const { data: categories, error } = useEventCategories();
+  // Cuántos eventos tiene cada una (se pide al abrir la ventana)
+  const { data: counts } = useSWR(COUNTS_KEY, fetchCounts, { revalidateOnFocus: false });
   const notify = useNotification();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -120,6 +130,7 @@ function CategoryList() {
             <Group justify='space-between' wrap='nowrap'>
               <Group gap='xs'>
                 <Text size='sm' c={c.archived ? 'dimmed' : undefined}>{c.name}</Text>
+                <Text size='xs' c='dimmed'>{counts ? `${counts[c._id] ?? 0} eventos` : '…'}</Text>
                 {c.archived && <Badge size='xs' color='gray'>archivada</Badge>}
               </Group>
               <Group gap={4} wrap='nowrap'>
@@ -193,6 +204,7 @@ function AssignUncategorized() {
       });
       mutate((key) => typeof key === 'string' && key.startsWith('/api/getEvents'));
       setSelected(new Set());
+      mutate(COUNTS_KEY);
       notify({ message: `${data.assigned ?? ids.length} eventos pasaron a "${target.name}"` });
     } catch (e: any) {
       notify({ title: 'Operación errónea', message: e?.message || 'No se pudo asignar', color: 'red' });

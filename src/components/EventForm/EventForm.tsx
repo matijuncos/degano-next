@@ -483,14 +483,22 @@ const EventForm = ({
   };
 
   // Categoría (tipo de evento) elegida de la lista: el `type` es su nombre
+  // Con el estado más reciente (no el del render): la auto-elección puede correr en
+  // el mismo commit que los efectos de fecha/llegada y no tiene que pisarlos
   const handleCategoryChange = (cat: EventCategory | null) => {
-    const updatedData = { ...eventData, categoryId: cat?._id, type: cat?.name ?? '' };
-    setEventData(updatedData);
+    setEventData((prev) => ({ ...prev, categoryId: cat?._id, type: cat?.name ?? '' }));
+  };
+  // Persistir en el padre (para cambiar de pestaña) con el estado ya aplicado
+  const lastCategoryRef = useRef(eventData.categoryId);
+  useEffect(() => {
+    if (eventData.categoryId === lastCategoryRef.current) return;
+    lastCategoryRef.current = eventData.categoryId;
     if (updateEvent) {
       skipSyncRef.current = true;
-      updateEvent(updatedData);
+      updateEvent(eventData);
     }
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventData.categoryId]);
 
   // Sin categoría todavía: se elige sola la que corresponde al tipo que ya trae el
   // formulario ("Alquiler" precargado en un alquiler, o un borrador viejo con texto)

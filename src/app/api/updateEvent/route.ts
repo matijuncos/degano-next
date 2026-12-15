@@ -23,6 +23,7 @@ import { lugarChangeNeedsCheck, venueNotLoadedError } from '@/utils/venues';
 import { loadClientLookup, venueIsLoaded, insertClient } from '@/lib/eventClientsServer';
 import { resolveCategoryUpdate } from '@/utils/eventCategories';
 import { listCategories } from '@/lib/eventCategoriesServer';
+import { refreshReservationTypes } from '@/lib/eventTypeLabels';
 import { sumRentalPrice } from '@/utils/equipmentPrices';
 import { bookingConflictMessage } from '@/utils/equipmentSuggestions';
 import {
@@ -85,10 +86,13 @@ export const PUT = withAuth(async (context: AuthContext, req: Request) => {
     console.log('Nueva fecha:', body.date);
     console.log('Nueva fecha fin:', body.endDate);
 
-    // Obtener evento antiguo para comparar equipos
-    const oldEvent = await db
-      .collection('events')
-      .findOne({ _id: new ObjectId(eventId) });
+    // Obtener evento antiguo para comparar equipos (y la lista de categorías en
+    // paralelo, solo si el cuerpo trae una categoría)
+    const wantsCategory = typeof body.categoryId === 'string' && !!body.categoryId;
+    const [oldEvent, categoryList] = await Promise.all([
+      db.collection('events').findOne({ _id: new ObjectId(eventId) }),
+      wantsCategory ? listCategories(db) : Promise.resolve([])
+    ]);
 
     // Preparar datos para actualizar. El tipo (evento / alquiler) queda fijo una
     // vez creado, y un alquiler no guarda Show, Música, Timing ni Archivos.
@@ -97,11 +101,11 @@ export const PUT = withAuth(async (context: AuthContext, req: Request) => {
 
     // CATEGORÍA (utils/eventCategories): solo si viene `categoryId`; el `type` sale
     // de su nombre. Un `type` suelto no pisa el de una categoría ya elegida.
-    if (!updateData.categoryId) delete updateData.categoryId;
+    if (typeof updateData.categoryId !== 'string' || !updateData.categoryId) delete updateData.categoryId;
     const categoryUpdate = resolveCategoryUpdate(
       updateData,
       oldEvent as { categoryId?: string } | null,
-      updateData.categoryId ? await listCategories(db) : [],
+      categoryList,
       { required: false }
     );
     if (!categoryUpdate.ok) return NextResponse.json({ error: categoryUpdate.error }, { status: 400 });
@@ -676,6 +680,12 @@ export const PUT = withAuth(async (context: AuthContext, req: Request) => {
           }
         )
       );
+    }
+
+    // Cambió el tipo por la categoría: las reservas de sus equipos muestran el
+    // nombre nuevo (si el diff de equipos ya lo hizo, no hay nada que cambiar)
+    if (categoryUpdate.set.type && categoryUpdate.set.type !== oldEvent?.type) {
+      await refreshReservationTypes(db, [String(eventId)], context.user?.sub);
     }
 
     return NextResponse.json(

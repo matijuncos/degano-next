@@ -57,6 +57,7 @@ export default function CategorySelect({ value, onChange, allowCreate = true, ..
   return (
     <Select
       searchable
+      allowDeselect={false}
       {...rest}
       data={data}
       value={selected ? value : null}

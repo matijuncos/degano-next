@@ -104,7 +104,8 @@ export const POST = withAuth(async (context: AuthContext, req: Request) => {
       listCategories(db)
     ]);
     // CATEGORÍA (utils/eventCategories): obligatoria; el `type` sale de su nombre
-    const categoryUpdate = resolveCategoryUpdate(restBody, null, categories, { required: true });
+    // En un reintento vale la categoría que el evento ya tiene (aunque la hayan archivado)
+    const categoryUpdate = resolveCategoryUpdate(restBody, existing as { categoryId?: string } | null, categories, { required: true });
     if (!categoryUpdate.ok) return NextResponse.json({ error: categoryUpdate.error }, { status: 400 });
     Object.assign(restBody, categoryUpdate.set);
     if (!venueOk) {

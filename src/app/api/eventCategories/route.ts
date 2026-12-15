@@ -12,12 +12,14 @@ import { NextResponse } from 'next/server';
 import { Db, ObjectId } from 'mongodb';
 import clientPromise, { DB_NAME } from '@/lib/mongodb';
 import { withAuth, withAdminAuth, AuthContext } from '@/lib/withAuth';
-import { listCategories } from '@/lib/eventCategoriesServer';
+import { listCategories, ensureCategoryIndex, categoryCounts } from '@/lib/eventCategoriesServer';
+import { refreshReservationTypes } from '@/lib/eventTypeLabels';
 import {
   EVENT_CATEGORIES_COLLECTION,
   categoryNameTaken,
   categoryTakenError,
-  parseCategoryName
+  parseCategoryName,
+  categoryKey
 } from '@/utils/eventCategories';
 
 const badRequest = (error: string) => NextResponse.json({ error }, { status: 400 });
@@ -41,6 +43,11 @@ export const GET = withAuth(async (context: AuthContext, req: Request) => {
         .sort({ date: -1 })
         .toArray();
       return NextResponse.json({ events: events.map((e: any) => ({ ...e, _id: String(e._id) })) });
+    }
+    // ?withCounts=1 (admin, para administrar): cuántos eventos tiene cada categoría
+    if (new URL(req.url).searchParams.get('withCounts') === '1' && context.role === 'admin') {
+      const [categories, counts] = await Promise.all([listCategories(db), categoryCounts(db)]);
+      return NextResponse.json({ categories, counts });
     }
     return NextResponse.json({ categories: await listCategories(db) });
   } catch (error) {
@@ -69,6 +76,8 @@ export const POST = withAdminAuth(async (ctx: AuthContext, req: Request) => {
         { _id: { $in: ids }, $or: [{ categoryId: { $exists: false } }, { categoryId: null }, { categoryId: '' }] },
         { $set: { categoryId: cat._id, type: cat.name, updatedAt: new Date() } }
       );
+      // Las reservas de equipos de esos eventos muestran el tipo nuevo
+      await refreshReservationTypes(db, ids.map(String), ctx.user?.sub);
       return NextResponse.json({ assigned: modifiedCount });
     }
 
@@ -78,21 +87,24 @@ export const POST = withAdminAuth(async (ctx: AuthContext, req: Request) => {
     if (taken) return NextResponse.json({ error: categoryTakenError(taken.name) }, { status: 409 });
     const now = new Date();
     const order = categories.reduce((max, c) => Math.max(max, c.order ?? 0), 0) + 1;
+    await ensureCategoryIndex(db);
     const { insertedId } = await db.collection(EVENT_CATEGORIES_COLLECTION).insertOne({
       name: parsed.name,
+      key: categoryKey(parsed.name),
       order,
       createdAt: now,
       updatedAt: now,
       createdBy: ctx.user?.email || ''
     });
     return NextResponse.json({ categories: await listCategories(db), createdId: String(insertedId) }, { status: 201 });
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.code === 11000) return NextResponse.json({ error: 'Ya existe una categoría con ese nombre' }, { status: 409 });
     console.error('[eventCategories POST]', error);
     return NextResponse.json({ error: 'Error al guardar la categoría' }, { status: 500 });
   }
 });
 
-export const PUT = withAdminAuth(async (_ctx: AuthContext, req: Request) => {
+export const PUT = withAdminAuth(async (ctx: AuthContext, req: Request) => {
   try {
     const body = await req.json();
     if (!body?._id || !ObjectId.isValid(String(body._id))) return badRequest('Falta la categoría');
@@ -108,14 +120,23 @@ export const PUT = withAdminAuth(async (_ctx: AuthContext, req: Request) => {
       if (!parsed.ok) return badRequest(parsed.error);
       const taken = categoryNameTaken(categories, parsed.name, cat._id);
       if (taken) return NextResponse.json({ error: categoryTakenError(taken.name) }, { status: 409 });
-      if (parsed.name !== cat.name) newName = set.name = parsed.name;
+      if (parsed.name !== cat.name) {
+        newName = set.name = parsed.name;
+        set.key = categoryKey(parsed.name);
+      }
     }
     if ('archived' in body) set.archived = !!body.archived;
     await db.collection(EVENT_CATEGORIES_COLLECTION).updateOne({ _id: new ObjectId(cat._id) }, { $set: set });
     // Renombrar: el nombre que se muestra en los eventos (`type`) se actualiza
-    if (newName) await db.collection('events').updateMany({ categoryId: cat._id }, { $set: { type: newName } });
+    if (newName) {
+      await ensureCategoryIndex(db);
+      await db.collection('events').updateMany({ categoryId: cat._id }, { $set: { type: newName } });
+      const evIds = await db.collection('events').find({ categoryId: cat._id }, { projection: { _id: 1 } }).toArray();
+      await refreshReservationTypes(db, evIds.map((e) => String(e._id)), ctx.user?.sub);
+    }
     return NextResponse.json({ categories: await listCategories(db) });
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.code === 11000) return NextResponse.json({ error: 'Ya existe una categoría con ese nombre' }, { status: 409 });
     console.error('[eventCategories PUT]', error);
     return NextResponse.json({ error: 'Error al actualizar la categoría' }, { status: 500 });
   }
