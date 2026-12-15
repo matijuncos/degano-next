@@ -179,7 +179,7 @@ export function ViewEquipos({ d, data, p, k }: { d: StatsBlock; data: StatsPaylo
           <p className='d'>Stock que nunca salió y bajas del historial</p>
           <Rank items={data.parado.slice(0, 4).map(([k, v]) => ({ k, v }))} color='var(--gray)' fmt={(v) => v + ' sin usar'} />
           <div className='rank'>
-            {data.bajas.map((b, n) => (
+            {data.bajas.slice(0, 4).map((b, n) => (
               <div className='rk' key={b.k + n}>
                 <span className='pos' aria-hidden='true'>
                   !
@@ -352,7 +352,7 @@ function PlataLine({ d }: { d: StatsBlock }) {
       d={d}
       year={year}
       valueOf={(m) => m.fact}
-      fmtTick={(t) => (t ? '$' + (t / 1e6).toLocaleString('es-AR', { maximumFractionDigits: 0 }) + 'M' : '0')}
+      fmtTick={(t) => (!t ? '0' : t < 1e6 ? money(t) : '$' + (t / 1e6).toLocaleString('es-AR', { maximumFractionDigits: 0 }) + 'M')}
       fmtTip={(k, m) => `${cap(ymLong(k))}: ${money(m.fact)} en ${m.n} eventos`}
     />
   );

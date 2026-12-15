@@ -17,13 +17,25 @@ export const arDate = (d: string | Date): Date => new Date(new Date(d).getTime()
 
 export const arMonthKey = (d: string | Date): string => arDate(d).toISOString().slice(0, 7);
 
-// Un mismo cliente: por el cliente elegido de la lista; si no, por los últimos 10
-// dígitos del teléfono (≥ 8); si no, por el nombre
-export function clientKey(ev: { phoneNumber?: string; fullName?: string; clientId?: string }): string {
-  if (ev.clientId) return `id:${ev.clientId}`;
+// Un mismo cliente: por el teléfono (últimos 8 de los 10 dígitos; así un evento
+// viejo sin clientId y uno nuevo del mismo cliente coinciden); si no hay, por el
+// cliente elegido de la lista; si no, por el nombre; sin nada, el evento solo.
+export function clientKey(ev: { _id?: string; phoneNumber?: string; fullName?: string; clientId?: string }): string {
   const digits = String(ev.phoneNumber ?? '').replace(/\D/g, '').slice(-10);
   if (digits.length >= 8) return `tel:${digits.slice(-8)}`;
-  return `nombre:${String(ev.fullName ?? '').trim().toLowerCase()}`;
+  if (ev.clientId) return `id:${ev.clientId}`;
+  const name = String(ev.fullName ?? '').trim().toLowerCase();
+  return name ? `nombre:${name}` : `ev:${ev._id ?? ''}`;
+}
+
+// Invitados: es texto libre ("150 a 200"): el primer número; lo imposible no cuenta
+const MAX_GUESTS = 5000;
+export function parseGuests(v: unknown): number {
+  if (typeof v === 'number') return Number.isFinite(v) && v > 0 && v <= MAX_GUESTS ? v : 0;
+  const m = String(v ?? '').match(/\d[\d.]*/);
+  if (!m) return 0;
+  const n = Number(m[0].replace(/\./g, ''));
+  return Number.isFinite(n) && n > 0 && n <= MAX_GUESTS ? n : 0;
 }
 
 // Presupuestado = total + anexos; cobrado = adelanto + pagos posteriores

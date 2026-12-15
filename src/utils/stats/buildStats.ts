@@ -1,7 +1,7 @@
 // Estadísticas (Propuesta B): todo pre-agregado por período × tipo en una sola
 // respuesta, así cambiar filtros o sección no hace requests. Lógica pura.
 // Misma lógica que el prototipo que vio Juan, con datos reales de la app.
-import { arDate, arMonthKey, clientKey, eventPaid, eventTotal, median, parseMoney } from './helpers';
+import { arDate, arMonthKey, clientKey, eventPaid, eventTotal, median, parseGuests, parseMoney } from './helpers';
 
 export type StatsPeriod = 'todo' | 'anio' | 'proximos';
 export type StatsKind = 'todos' | 'eventos' | 'alquileres';
@@ -68,6 +68,7 @@ export interface StatsPayload {
 
 // Rankings: la vista muestra menos (resumen visual); el payload trae hasta 10
 const TOP = 10;
+export const REST_COLOR = '#5c5f66';
 const PALETTE = ['var(--blue)', 'var(--pink)', 'var(--indigo)', 'var(--amber)', 'var(--green)', 'var(--purple)'];
 
 const cleanName = (s: unknown) => String(s ?? '').replace(/\s*\|\s*/g, ' ').replace(/\s+/g, ' ').trim();
@@ -167,7 +168,7 @@ export function buildStats({ now, events, equipment, categories, bajas }: StatsI
         const t = tk.get(type) ?? { s: 0, n: 0, g: 0, gn: 0 };
         t.s += tot;
         t.n++;
-        const g = parseMoney(e.guests);
+        const g = parseGuests(e.guests);
         if (g) {
           t.g += g;
           t.gn++;
@@ -287,7 +288,8 @@ export function buildStats({ now, events, equipment, categories, bajas }: StatsI
   for (const [k] of Object.entries(data['todo|todos'].cats).sort((a, b) => b[1] - a[1])) {
     if (k === 'Alquiler') catColors[k] = 'var(--orange)';
     else if (k === NO_CATEGORY || k === 'Otros') catColors[k] = 'var(--gray)';
-    else catColors[k] = PALETTE[i++ % PALETTE.length];
+    // Más tipos que colores: los que siguen van con el gris del "Resto" de la dona
+    else catColors[k] = PALETTE[i++] ?? REST_COLOR;
   }
 
   const first = all.reduce<number | null>((min, e) => {

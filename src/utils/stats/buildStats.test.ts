@@ -122,3 +122,15 @@ describe('buildStats', () => {
     expect(out.since).toBe('2026-03');
   });
 });
+
+describe('colores de más de 6 tipos', () => {
+  it('desde el 7º tipo, el gris del "Resto" (no se repite el color del 1º)', () => {
+    const many = Array.from({ length: 7 }, (_, i) => ({ _id: 'c' + i, name: 'Tipo ' + i }));
+    const evs = many.flatMap((c, i) =>
+      Array.from({ length: 10 - i }, (_, j) => ({ _id: c._id + j, categoryId: c._id, type: c.name, date: '2026-03-07T23:00:00.000Z' }))
+    );
+    const out = buildStats({ now, events: evs, equipment: [], categories: many, bajas: [] });
+    expect(out.catColors['Tipo 0']).toBe('var(--blue)');
+    expect(out.catColors['Tipo 6']).toBe('#5c5f66');
+  });
+});

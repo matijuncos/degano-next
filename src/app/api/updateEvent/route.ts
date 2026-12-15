@@ -685,7 +685,10 @@ export const PUT = withAuth(async (context: AuthContext, req: Request) => {
     // Cambió el tipo por la categoría: las reservas de sus equipos muestran el
     // nombre nuevo (si el diff de equipos ya lo hizo, no hay nada que cambiar)
     if (categoryUpdate.set.type && categoryUpdate.set.type !== oldEvent?.type) {
-      await refreshReservationTypes(db, [String(eventId)], context.user?.sub);
+      // Si falla, el evento ya se guardó: no se responde error
+      await refreshReservationTypes(db, [String(eventId)], context.user?.sub).catch((e) =>
+        console.error('[updateEvent] reservas con el tipo nuevo', e)
+      );
     }
 
     return NextResponse.json(

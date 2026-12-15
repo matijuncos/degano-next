@@ -76,8 +76,11 @@ export const POST = withAdminAuth(async (ctx: AuthContext, req: Request) => {
         { _id: { $in: ids }, $or: [{ categoryId: { $exists: false } }, { categoryId: null }, { categoryId: '' }] },
         { $set: { categoryId: cat._id, type: cat.name, updatedAt: new Date() } }
       );
-      // Las reservas de equipos de esos eventos muestran el tipo nuevo
-      await refreshReservationTypes(db, ids.map(String), ctx.user?.sub);
+      // Las reservas de equipos de esos eventos muestran el tipo nuevo (si falla,
+      // lo asignado ya quedó: no se responde error)
+      await refreshReservationTypes(db, ids.map(String), ctx.user?.sub).catch((e) =>
+        console.error('[eventCategories assign] reservas', e)
+      );
       return NextResponse.json({ assigned: modifiedCount });
     }
 
@@ -126,13 +129,15 @@ export const PUT = withAdminAuth(async (ctx: AuthContext, req: Request) => {
       }
     }
     if ('archived' in body) set.archived = !!body.archived;
+    if (newName) await ensureCategoryIndex(db);
     await db.collection(EVENT_CATEGORIES_COLLECTION).updateOne({ _id: new ObjectId(cat._id) }, { $set: set });
     // Renombrar: el nombre que se muestra en los eventos (`type`) se actualiza
     if (newName) {
-      await ensureCategoryIndex(db);
       await db.collection('events').updateMany({ categoryId: cat._id }, { $set: { type: newName } });
       const evIds = await db.collection('events').find({ categoryId: cat._id }, { projection: { _id: 1 } }).toArray();
-      await refreshReservationTypes(db, evIds.map((e) => String(e._id)), ctx.user?.sub);
+      await refreshReservationTypes(db, evIds.map((e) => String(e._id)), ctx.user?.sub).catch((e) =>
+        console.error('[eventCategories rename] reservas', e)
+      );
     }
     return NextResponse.json({ categories: await listCategories(db) });
   } catch (error: any) {

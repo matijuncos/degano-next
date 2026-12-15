@@ -6,7 +6,7 @@
 // ve el esqueleto con el mismo layout (nunca "sin datos" antes de la respuesta).
 'use client';
 import { useCallback, useEffect, useState } from 'react';
-import useSWR from 'swr';
+import useSWR, { mutate } from 'swr';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { withPageAuthRequired } from '@auth0/nextjs-auth0/client';
@@ -28,6 +28,8 @@ type Kind = 'todos' | 'eventos' | 'alquileres';
 
 const TITLES: Record<Tab, string> = { resumen: 'Resumen', equipos: 'Equipos', plata: 'Plata y temporada' };
 const STORAGE_KEY = 'degano-stats';
+const PERIODS: Period[] = ['todo', 'anio', 'proximos'];
+const KINDS: Kind[] = ['todos', 'eventos', 'alquileres'];
 const STATS_KEY = '/api/stats';
 
 const fetcher = async (url: string): Promise<StatsPayload> => {
@@ -63,7 +65,7 @@ function StatsPage() {
     window.addEventListener('hashchange', route);
     try {
       const s = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-      if (s?.p && s?.k) {
+      if (PERIODS.includes(s?.p) && KINDS.includes(s?.k)) {
         setP(s.p);
         setK(s.k);
       }
@@ -124,7 +126,6 @@ function StatsPage() {
         {/* Único agregado al diseño B: administrar los tipos de evento (fuera del informe) */}
         <button
           type='button'
-          className='back'
           onClick={() => setCatsOpen(true)}
           style={{ marginTop: 'auto', background: 'none', border: 0, padding: 0, textAlign: 'left', font: 'inherit', fontSize: 12.5, color: 'var(--blue)', cursor: 'pointer' }}
         >
@@ -202,7 +203,14 @@ function StatsPage() {
       </main>
 
       {pendOpen && d ? <PendingModal d={d} onClose={() => setPendOpen(false)} onOpen={openEvent} /> : null}
-      <EventCategoriesModal opened={catsOpen} onClose={() => setCatsOpen(false)} />
+      <EventCategoriesModal
+        opened={catsOpen}
+        onClose={() => {
+          setCatsOpen(false);
+          // Asignar o renombrar tipos cambia el informe: se vuelve a pedir
+          mutate(STATS_KEY);
+        }}
+      />
     </div>
   );
 }
@@ -238,7 +246,13 @@ function PendingModal({ d, onClose, onOpen }: { d: StatsBlock; onClose: () => vo
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    // Sin scroll de fondo mientras está abierta
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prev;
+    };
   }, [onClose]);
   return (
     <div className='modal-bg' onClick={(e) => e.target === e.currentTarget && onClose()}>
@@ -266,8 +280,14 @@ function PendingModal({ d, onClose, onOpen }: { d: StatsBlock; onClose: () => vo
                 <tr
                   key={r.id}
                   onClick={() => onOpen(r.id)}
-                  onKeyDown={(e) => e.key === 'Enter' && onOpen(r.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onOpen(r.id);
+                    }
+                  }}
                   tabIndex={0}
+                  role='link'
                   style={{ cursor: 'pointer' }}
                 >
                   <th scope='row'>{r.c}</th>

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseMoney, arDate, arMonthKey, clientKey, eventTotal, eventPaid, median } from './helpers';
+import { parseGuests, parseMoney, arDate, arMonthKey, clientKey, eventTotal, eventPaid, median } from './helpers';
 
 describe('parseMoney', () => {
   it('números guardados como texto', () => {
@@ -25,8 +25,13 @@ describe('clientKey', () => {
   it('mismo teléfono escrito distinto → misma clave', () => {
     expect(clientKey({ phoneNumber: '351 555-1234' })).toBe(clientKey({ phoneNumber: '+54 9 351 5551234' }));
   });
-  it('clientId gana; sin teléfono usa el nombre', () => {
-    expect(clientKey({ clientId: 'c1', phoneNumber: '351 555-1234' })).toBe('id:c1');
+  it('evento viejo sin clientId y uno nuevo con clientId, mismo teléfono → mismo cliente', () => {
+    expect(clientKey({ clientId: 'c1', phoneNumber: '351 555-1234' })).toBe(clientKey({ phoneNumber: '3515551234' }));
+  });
+  it('sin teléfono: clientId, después nombre, y si no hay nada, el evento', () => {
+    expect(clientKey({ clientId: 'c1', phoneNumber: '****' })).toBe('id:c1');
+    expect(clientKey({ _id: 'e1' })).toBe('ev:e1');
+    expect(clientKey({ _id: 'e1', fullName: '  ' })).toBe('ev:e1');
     expect(clientKey({ fullName: '  Ana Pérez ' })).toBe('nombre:ana pérez');
     expect(clientKey({ phoneNumber: '123', fullName: 'Ana' })).toBe('nombre:ana');
   });
@@ -54,5 +59,18 @@ describe('median', () => {
     expect(median([5, 1, 3])).toBe(3);
     expect(median([1, 2, 3, 4])).toBe(3);
     expect(median([])).toBe(0);
+  });
+});
+
+describe('parseGuests', () => {
+  it('toma el primer número y descarta lo imposible', () => {
+    expect(parseGuests('150 a 200')).toBe(150);
+    expect(parseGuests('150/200')).toBe(150);
+    expect(parseGuests('entre 150 y 200')).toBe(150);
+    expect(parseGuests(200)).toBe(200);
+    expect(parseGuests('1.200')).toBe(1200);
+    expect(parseGuests('99999')).toBe(0);
+    expect(parseGuests('muchos')).toBe(0);
+    expect(parseGuests(null)).toBe(0);
   });
 });
