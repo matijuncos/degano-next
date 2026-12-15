@@ -9,7 +9,10 @@ import {
   eventSetFromSalonChange,
   eventSetFromSalon,
   summarizeVenueUsage,
-  possibleDuplicates
+  possibleDuplicates,
+  venueExists,
+  lugarChangeNeedsCheck,
+  venueNotLoadedError
 } from './venues';
 
 describe('nombres de lugar', () => {
@@ -98,5 +101,29 @@ describe('uso de cada lugar', () => {
   it('posibles duplicados (tildes y mayúsculas)', () => {
     const d = possibleDuplicates([...salons, { _id: 's3', name: 'salon sol' }]);
     expect([...d].sort()).toEqual(['s2', 's3']);
+  });
+});
+
+describe('venueExists / lugarChangeNeedsCheck', () => {
+  const salons = [{ name: 'salón los pinos' }, { name: 'Quinta Real' }];
+
+  it('venueExists compara sin mayúsculas ni espacios de más', () => {
+    expect(venueExists('Salón  Los Pinos ', salons)).toBe(true);
+    expect(venueExists('Otro', salons)).toBe(false);
+    expect(venueExists('', salons)).toBe(false);
+    expect(venueExists(undefined, salons)).toBe(false);
+  });
+
+  it('lugarChangeNeedsCheck solo si viene un lugar distinto al guardado', () => {
+    expect(lugarChangeNeedsCheck({}, 'X')).toBe(false);
+    expect(lugarChangeNeedsCheck({ lugar: 'x ' }, 'X')).toBe(false);
+    expect(lugarChangeNeedsCheck({ lugar: 'Y' }, 'X')).toBe(true);
+    expect(lugarChangeNeedsCheck({ lugar: 'Y' }, undefined)).toBe(true);
+  });
+
+  it('venueNotLoadedError', () => {
+    expect(venueNotLoadedError('Quinta')).toBe(
+      'El lugar "Quinta" no está cargado. Pedile a un admin que lo cree en Lugares.'
+    );
   });
 });

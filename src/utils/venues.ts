@@ -157,3 +157,20 @@ export function possibleDuplicates(salons: Pick<Salon, '_id' | 'name'>[]): Set<s
   }
   return new Set([...groups.values()].filter((g) => g.length > 1).flat());
 }
+
+// ¿El lugar está cargado en Lugares? (mismo criterio de nombre que los eventos)
+export function venueExists(name: string | undefined | null, salons: Pick<Salon, 'name'>[]): boolean {
+  const key = venueMatchKey(name);
+  return !!key && salons.some((s) => venueMatchKey(s.name) === key);
+}
+
+// ¿Este cuerpo cambia el lugar del evento? Un cuerpo sin `lugar` o con el mismo
+// nombre (ej. EditableData manda el evento entero) no se controla: así un evento
+// viejo con un lugar sin ficha se puede seguir editando.
+export function lugarChangeNeedsCheck(body: { lugar?: unknown }, oldLugar: string | undefined | null): boolean {
+  if (!('lugar' in body) || typeof body.lugar !== 'string') return false;
+  return venueMatchKey(body.lugar) !== venueMatchKey(oldLugar);
+}
+
+export const venueNotLoadedError = (name: string) =>
+  `El lugar "${name}" no está cargado. Pedile a un admin que lo cree en Lugares.`;
