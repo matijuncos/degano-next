@@ -21,6 +21,8 @@ import { reservationStart } from '@/utils/reservationRange';
 import { ClientInput, isNewExtraClient, isObfuscatedPhone, planClient } from '@/utils/clientGuard';
 import { lugarChangeNeedsCheck, venueNotLoadedError } from '@/utils/venues';
 import { loadClientLookup, venueIsLoaded, insertClient } from '@/lib/eventClientsServer';
+import { resolveCategoryUpdate } from '@/utils/eventCategories';
+import { listCategories } from '@/lib/eventCategoriesServer';
 import { sumRentalPrice } from '@/utils/equipmentPrices';
 import { bookingConflictMessage } from '@/utils/equipmentSuggestions';
 import {
@@ -92,6 +94,24 @@ export const PUT = withAuth(async (context: AuthContext, req: Request) => {
     // vez creado, y un alquiler no guarda Show, Música, Timing ni Archivos.
     const { createdAt, updatedAt, ...rawUpdateData } = body;
     const updateData: any = sanitizeKindUpdate(rawUpdateData, eventKindOf(oldEvent));
+
+    // CATEGORÍA (utils/eventCategories): solo si viene `categoryId`; el `type` sale
+    // de su nombre. Un `type` suelto no pisa el de una categoría ya elegida.
+    if (!updateData.categoryId) delete updateData.categoryId;
+    const categoryUpdate = resolveCategoryUpdate(
+      updateData,
+      oldEvent as { categoryId?: string } | null,
+      updateData.categoryId ? await listCategories(db) : [],
+      { required: false }
+    );
+    if (!categoryUpdate.ok) return NextResponse.json({ error: categoryUpdate.error }, { status: 400 });
+    if (categoryUpdate.dropType) {
+      delete updateData.type;
+      // las reservas de equipos usan body.type: queda el nombre guardado
+      if ('type' in body) body.type = oldEvent?.type;
+    }
+    Object.assign(updateData, categoryUpdate.set);
+    Object.assign(body, categoryUpdate.set);
 
     // Link de Google Maps del lugar: normalizar si viene, rechazar si no es de Maps
     if ('venueMapsUrl' in updateData) {

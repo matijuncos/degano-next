@@ -22,6 +22,7 @@ export const GET = withAuth(
           date: 1,
           endDate: 1,
           type: 1,
+          categoryId: 1,
           eventKind: 1, // evento / alquiler (color y cartel en calendario y listas)
           lugar: 1,
           fullName: 1,

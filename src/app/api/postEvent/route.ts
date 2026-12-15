@@ -20,6 +20,8 @@ import { reservationStart } from '@/utils/reservationRange';
 import { ClientInput, clientIdFor, planClient } from '@/utils/clientGuard';
 import { venueNotLoadedError } from '@/utils/venues';
 import { loadClientLookup, venueIsLoaded, insertClient } from '@/lib/eventClientsServer';
+import { resolveCategoryUpdate } from '@/utils/eventCategories';
+import { listCategories } from '@/lib/eventCategoriesServer';
 
 // Todos pueden crear eventos según especificación
 export const POST = withAuth(async (context: AuthContext, req: Request) => {
@@ -96,10 +98,15 @@ export const POST = withAuth(async (context: AuthContext, req: Request) => {
     if (!perms.canCreateSalons && !String(restBody.lugar || '').trim()) {
       return NextResponse.json({ error: 'Falta el lugar del evento' }, { status: 400 });
     }
-    const [lookup, venueOk] = await Promise.all([
+    const [lookup, venueOk, categories] = await Promise.all([
       loadClientLookup(db, mainInput ? [mainInput, ...extraInputs] : extraInputs),
-      perms.canCreateSalons ? Promise.resolve(true) : venueIsLoaded(db, restBody.lugar)
+      perms.canCreateSalons ? Promise.resolve(true) : venueIsLoaded(db, restBody.lugar),
+      listCategories(db)
     ]);
+    // CATEGORÍA (utils/eventCategories): obligatoria; el `type` sale de su nombre
+    const categoryUpdate = resolveCategoryUpdate(restBody, null, categories, { required: true });
+    if (!categoryUpdate.ok) return NextResponse.json({ error: categoryUpdate.error }, { status: 400 });
+    Object.assign(restBody, categoryUpdate.set);
     if (!venueOk) {
       return NextResponse.json({ error: venueNotLoadedError(String(restBody.lugar || '')) }, { status: 403 });
     }
