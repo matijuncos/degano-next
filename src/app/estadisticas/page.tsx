@@ -121,7 +121,16 @@ function StatsPage() {
             </a>
           ))}
         </nav>
-        <Link className='back' href='/home' style={{ textDecoration: 'none' }}>
+        {/* Único agregado al diseño B: administrar los tipos de evento (fuera del informe) */}
+        <button
+          type='button'
+          className='back'
+          onClick={() => setCatsOpen(true)}
+          style={{ marginTop: 'auto', background: 'none', border: 0, padding: 0, textAlign: 'left', font: 'inherit', fontSize: 12.5, color: 'var(--blue)', cursor: 'pointer' }}
+        >
+          Administrar tipos de evento
+        </button>
+        <Link className='back' href='/home' style={{ textDecoration: 'none', marginTop: 0 }}>
           ← Volver a la app
         </Link>
       </aside>
@@ -158,10 +167,6 @@ function StatsPage() {
                   {label}
                 </button>
               ))}
-              <span className='sep' aria-hidden='true' />
-              <button type='button' onClick={() => setCatsOpen(true)}>
-                Tipos de evento
-              </button>
             </div>
           </div>
 

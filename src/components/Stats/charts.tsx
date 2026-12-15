@@ -1,6 +1,6 @@
 // Estadísticas: piezas visuales del diseño B (port 1:1 del prototipo que eligió
 // Juan): "Lo que hay que saber", rankings, línea por mes y dona.
-import React from 'react';
+import React, { useState } from 'react';
 import type { StatsBlock } from '@/utils/stats/buildStats';
 
 export const MES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
@@ -162,7 +162,7 @@ export function Donut({ cats, colors }: { cats: Record<string, number>; colors: 
     ...(restN ? [['Resto', restN, REST_COLOR] as [string, number, string]] : []),
     ...entries.filter(([k]) => isUnassigned(k)).map(([k, v]) => [k, v, 'var(--gray)'] as [string, number, string])
   ];
-  const inRest = new Set(main.slice(DONUT_SLICES).map(([k]) => k));
+  const restRows = main.slice(DONUT_SLICES);
   const r = 62, C = 2 * Math.PI * r;
   let off = 0;
   return (
@@ -197,16 +197,52 @@ export function Donut({ cats, colors }: { cats: Record<string, number>; colors: 
           eventos
         </text>
       </svg>
-      <div className='dleg'>
-        {entries.map(([k, v]) => (
-          <div key={k}>
-            <i style={{ background: inRest.has(k) ? REST_COLOR : isUnassigned(k) ? 'var(--gray)' : colors[k] || 'var(--gray)' }} />
-            <span>{k}</span>
-            <b>{v}</b>
-            <small>{pctN(v, total)}%</small>
-          </div>
-        ))}
-      </div>
+      <DonutLegend shown={shown} rest={restRows} restN={restN} unassigned={entries.filter(([k]) => isUnassigned(k))} total={total} colors={colors} />
+    </div>
+  );
+}
+
+// Leyenda como en B (pocos renglones): las 6 principales, "Resto" (se abre para
+// ver todas, no se esconde nada) y "Sin categoría" al final
+function DonutLegend({
+  shown, rest, restN, unassigned, total, colors
+}: {
+  shown: [string, number][];
+  rest: [string, number][];
+  restN: number;
+  unassigned: [string, number][];
+  total: number;
+  colors: Record<string, string>;
+}) {
+  const [open, setOpen] = useState(false);
+  const row = (k: string, v: number, color: string, label: React.ReactNode = k) => (
+    <div key={k}>
+      <i style={{ background: color }} />
+      <span>{label}</span>
+      <b>{v}</b>
+      <small>{pctN(v, total)}%</small>
+    </div>
+  );
+  return (
+    <div className='dleg'>
+      {shown.map(([k, v]) => row(k, v, colors[k] || 'var(--gray)'))}
+      {restN
+        ? row(
+            '__resto',
+            restN,
+            REST_COLOR,
+            <button
+              type='button'
+              onClick={() => setOpen((o) => !o)}
+              aria-expanded={open}
+              style={{ background: 'none', border: 0, padding: 0, font: 'inherit', color: 'inherit', cursor: 'pointer', textAlign: 'left' }}
+            >
+              Resto ({rest.length} tipos) <span style={{ color: 'var(--blue)' }}>{open ? 'ocultar' : 'ver todos'}</span>
+            </button>
+          )
+        : null}
+      {open ? rest.map(([k, v]) => row(k, v, REST_COLOR, <span style={{ paddingLeft: 12, color: 'var(--ink2)' }}>{k}</span>)) : null}
+      {unassigned.map(([k, v]) => row(k, v, 'var(--gray)'))}
     </div>
   );
 }
