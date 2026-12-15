@@ -2,7 +2,7 @@ import 'dayjs/locale/es';
 import { EVENT_TABS } from '@/context/config';
 import { useEffect, useState, useRef, useMemo } from 'react';
 import { EventModel } from '@/context/types';
-import { Button, Input, TextInput, Divider, Text, Select, ComboboxItem, Grid, Flex } from '@mantine/core';
+import { Anchor, Button, Input, TextInput, Divider, Text, Select, ComboboxItem, Grid, Flex } from '@mantine/core';
 import { IconMapPin, IconTrash } from '@tabler/icons-react';
 import useNotification from '@/hooks/useNotification';
 import { isValidMapsUrl, normalizeMapsUrl, MAPS_URL_ERROR } from '@/utils/mapsUtils';
@@ -12,6 +12,7 @@ import ArrivalLeadWarning from '@/components/ArrivalLeadWarning/ArrivalLeadWarni
 import { nextArrival, pickerDay } from '@/utils/arrivalSuggestion';
 import { usePermissions } from '@/hooks/usePermissions';
 import CategorySelect from '@/components/EventCategories/CategorySelect';
+import EventCategoriesModal from '@/components/EventCategories/EventCategoriesModal';
 import { useEventCategories } from '@/hooks/useEventCategories';
 import { EventCategory, categoryKey } from '@/utils/eventCategories';
 import { venueExists, venueMatchKey, venueNotLoadedError } from '@/utils/venues';
@@ -88,7 +89,8 @@ const EventForm = ({
   const [salonsLoaded, setSalonsLoaded] = useState(false);
   const [searchValue, setSearchValue] = useState('');
   // Lugares nuevos: solo admin (crea la ficha en Lugares). El resto elige de la lista.
-  const { can } = usePermissions();
+  const { can, isAdmin } = usePermissions();
+  const [categoriesOpen, setCategoriesOpen] = useState(false);
   const canCreateSalons = can('canCreateSalons');
   // Lugar escrito que no está en la lista (quien no puede crearlo): se avisa y no se agrega
   const [unknownVenue, setUnknownVenue] = useState('');
@@ -577,6 +579,12 @@ const EventForm = ({
             onChange={handleCategoryChange}
             error={validate && !eventData.categoryId}
           />
+          {isAdmin && (
+            <Anchor component='button' type='button' size='xs' mt={4} onClick={() => setCategoriesOpen(true)}>
+              Administrar tipos de evento
+            </Anchor>
+          )}
+          {isAdmin && <EventCategoriesModal opened={categoriesOpen} onClose={() => setCategoriesOpen(false)} />}
         </Grid.Col>
         <Grid.Col span={{ base: 12, sm: 6 }}>
           <Input
