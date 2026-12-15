@@ -65,6 +65,8 @@ export interface AmbienceMusicItem {
 
 export interface EventModel {
   // All event properties
+  // Cliente principal elegido de la lista (`clients._id`); los eventos viejos no lo tienen
+  clientId?: string;
   fullName: string;
   phoneNumber: string;
   rol: string;

@@ -10,6 +10,8 @@ import { DatePickerInput, DateValue, TimePicker } from '@mantine/dates';
 import { combineDateAndTime, toTimeString } from '@/utils/dateUtils';
 import ArrivalLeadWarning from '@/components/ArrivalLeadWarning/ArrivalLeadWarning';
 import { nextArrival, pickerDay } from '@/utils/arrivalSuggestion';
+import { usePermissions } from '@/hooks/usePermissions';
+import { venueExists, venueNotLoadedError } from '@/utils/venues';
 
 // 'YYYY-MM-DD' → Date (medianoche local) para los estados del formulario
 const dayToLocalDate = (day: string): Date => {
@@ -81,6 +83,11 @@ const EventForm = ({
   const [originalSalons, setOriginalSalons] = useState<string[]>([]); // Lista original de la BD
   const [loadingSalons, setLoadingSalons] = useState(false);
   const [searchValue, setSearchValue] = useState('');
+  // Lugares nuevos: solo admin (crea la ficha en Lugares). El resto elige de la lista.
+  const { can } = usePermissions();
+  const canCreateSalons = can('canCreateSalons');
+  // Lugar escrito que no está en la lista (quien no puede crearlo): se avisa y no se agrega
+  const [unknownVenue, setUnknownVenue] = useState('');
   const [removingMapsUrl, setRemovingMapsUrl] = useState(false);
   const notify = useNotification();
   const skipSyncRef = useRef(false); // Para evitar sincronización cuando actualizamos nosotros
@@ -425,7 +432,21 @@ const EventForm = ({
     s => s.name === eventData.lugar
   )?.mapsUrl;
 
+  // Aviso de lugar sin ficha para quien no puede crearlo (también un lugar que
+  // venía de un borrador). Mientras cargan los lugares no se avisa.
+  const venueWarning = !canCreateSalons && !loadingSalons
+    ? unknownVenue
+      ? venueNotLoadedError(unknownVenue)
+      : eventData.lugar && !venueExists(eventData.lugar, salonObjects)
+        ? venueNotLoadedError(eventData.lugar)
+        : null
+    : null;
+
   const next = async () => {
+    if (!canCreateSalons && eventData.lugar && !venueExists(eventData.lugar, salonObjects)) {
+      setUnknownVenue(eventData.lugar);
+      return;
+    }
     const baseValid = validateRequiredFields();
     const timesValid = validateTimes();
     const mapsUrlValid = isValidMapsUrl(eventData.venueMapsUrl);
@@ -520,6 +541,7 @@ const EventForm = ({
             data={salons}
             value={eventData.lugar}
             onChange={(value) => {
+              setUnknownVenue('');
               // Buscar si el salón seleccionado existe en la BD
               const selectedSalon = salonObjects.find(s => s.name === value);
 
@@ -564,6 +586,10 @@ const EventForm = ({
             onSearchChange={setSearchValue}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && searchValue.trim() && !salons.includes(searchValue.trim())) {
+                if (!canCreateSalons) {
+                  setUnknownVenue(searchValue.trim());
+                  return;
+                }
                 // Agregar el nuevo salón a la lista local
                 setSalons((current) => [...current, searchValue.trim()]);
                 const updatedData = { ...eventData, lugar: searchValue.trim() };
@@ -579,6 +605,10 @@ const EventForm = ({
             onBlur={() => {
               // Si hay un valor escrito que no está en la lista, agregarlo
               if (searchValue.trim() && !salons.includes(searchValue.trim())) {
+                if (!canCreateSalons) {
+                  setUnknownVenue(searchValue.trim());
+                  return;
+                }
                 setSalons((current) => [...current, searchValue.trim()]);
                 const updatedData = { ...eventData, lugar: searchValue.trim() };
                 setEventData(updatedData);
@@ -590,7 +620,7 @@ const EventForm = ({
                 }
               }
             }}
-            error={validate && !eventData.lugar}
+            error={venueWarning || (validate && !eventData.lugar)}
             disabled={loadingSalons}
           />
         </Grid.Col>

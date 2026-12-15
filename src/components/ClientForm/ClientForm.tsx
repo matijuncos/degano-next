@@ -14,6 +14,7 @@ import {
 import { useState, useEffect } from 'react';
 import { IconUserPlus, IconUserCheck, IconSearch } from '@tabler/icons-react';
 import styles from './ClientForm.module.css';
+import { usePermissions } from '@/hooks/usePermissions';
 
 interface Client {
   _id: string;
@@ -45,6 +46,11 @@ const ClientForm = ({
     ...event,
     extraClients: event.extraClients || []
   });
+  const { can } = usePermissions();
+  // Clientes nuevos: solo admin. El resto elige de la lista (si no, quedan clientes fantasma)
+  const canCreateClients = can('canCreateClients');
+  // Quien no ve teléfonos recibe '****': el campo va bloqueado en un cliente existente
+  const canViewPhones = can('canViewClientPhones');
   const [clients, setClients] = useState<Client[]>([]);
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
   const [isNewClient, setIsNewClient] = useState(false);
@@ -138,6 +144,7 @@ const ClientForm = ({
       if (selectedClient) {
         setClientData({
           ...clientData,
+          clientId: selectedClient._id,
           fullName: selectedClient.fullName,
           phoneNumber: selectedClient.phoneNumber,
           email: selectedClient.email,
@@ -149,6 +156,7 @@ const ClientForm = ({
       // Clear form when no client is selected
       setClientData({
         ...clientData,
+        clientId: undefined,
         fullName: '',
         phoneNumber: '',
         email: '',
@@ -163,6 +171,7 @@ const ClientForm = ({
     setSelectedClientId(null);
     setClientData({
       ...clientData,
+      clientId: undefined,
       fullName: '',
       phoneNumber: '',
       email: '',
@@ -177,6 +186,7 @@ const ClientForm = ({
     // Clear form when switching to existing client mode
     setClientData({
       ...clientData,
+      clientId: undefined,
       fullName: '',
       phoneNumber: '',
       email: '',
@@ -322,6 +332,7 @@ const ClientForm = ({
       if (selectedClient) {
         setExtraClientData({
           ...extraClientData,
+          _id: selectedClient._id,
           fullName: selectedClient.fullName,
           phoneNumber: selectedClient.phoneNumber,
           email: selectedClient.email,
@@ -443,7 +454,10 @@ const ClientForm = ({
           <Divider my='md' className={styles.divider} />
 
           <Group className={styles.buttonGroup}>
-            {!isNewClient && (
+            {!isNewClient && !canCreateClients && (
+              <Text size='sm' c='dimmed'>¿Cliente nuevo? Pedile a un admin que lo cargue.</Text>
+            )}
+            {!isNewClient && canCreateClients && (
               <Button
                 variant='outline'
                 leftSection={<IconUserPlus size={16} />}
@@ -515,7 +529,7 @@ const ClientForm = ({
                 autoComplete='off'
                 error={validate && !clientData.phoneNumber}
                 value={clientData.phoneNumber || ''}
-                disabled={!isNewClient && !selectedClientId}
+                disabled={(!isNewClient && !selectedClientId) || (!isNewClient && !canViewPhones)}
               />
               <Input
                 placeholder='Rol en el evento *'
@@ -637,7 +651,10 @@ const ClientForm = ({
               </>
             )}
             <Group>
-              {!isNewExtraClient && (
+              {!isNewExtraClient && !canCreateClients && (
+                <Text size='sm' c='dimmed'>¿Cliente nuevo? Pedile a un admin que lo cargue.</Text>
+              )}
+              {!isNewExtraClient && canCreateClients && (
                 <Button
                   variant='outline'
                   leftSection={<IconUserPlus size={16} />}
@@ -701,7 +718,7 @@ const ClientForm = ({
               error={validateExtra && !extraClientData.phoneNumber}
               value={extraClientData.phoneNumber}
               onChange={handleExtraInputChange}
-              disabled={!isNewExtraClient && !selectedExtraClientId}
+              disabled={(!isNewExtraClient && !selectedExtraClientId) || (!!extraClientData._id && !canViewPhones)}
             />
             <Input
               placeholder='Rol en el evento *'

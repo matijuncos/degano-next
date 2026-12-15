@@ -342,7 +342,10 @@ const MainInformation = ({
       });
 
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Error al actualizar');
+      if (!response.ok) {
+        notify({ title: 'Operación errónea', message: data.error || 'No se pudo agregar el cliente extra', color: 'red' });
+        return;
+      }
       const eventToUse = data.event || { ...selectedEvent, extraClients: updatedExtraClients };
       setSelectedEvent((prev: any) => keepFileLists(eventToUse, prev));
       updateEventInList(eventToUse);
@@ -880,7 +883,10 @@ const MainInformation = ({
               </>
             )}
             <Group>
-              {!isNewExtraClient && (
+              {!isNewExtraClient && !getPermissions(role)?.canCreateClients && (
+                <Text size='sm' c='dimmed'>¿Cliente nuevo? Pedile a un admin que lo cargue.</Text>
+              )}
+              {!isNewExtraClient && getPermissions(role)?.canCreateClients && (
                 <Button
                   variant='outline'
                   leftSection={<IconUserPlus size={16} />}
@@ -941,7 +947,7 @@ const MainInformation = ({
               name='phoneNumber'
               value={extraClientData.phoneNumber}
               onChange={handleExtraInputChange}
-              disabled={!isNewExtraClient && !selectedExtraClientId}
+              disabled={(!isNewExtraClient && !selectedExtraClientId) || (!isNewExtraClient && !getPermissions(role)?.canViewClientPhones)}
             />
             <Input
               placeholder='Email'
