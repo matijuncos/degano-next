@@ -125,10 +125,15 @@ export const canChangeKind = (ev: { _id?: unknown } | null | undefined) => !ev?.
 
 // Poner el tipo: en alquiler, "Tipo de evento" vacío → "Alquiler"; al volver a
 // evento, el "Alquiler" precargado se limpia. Un tipo escrito no se pisa.
-export function withKind<T extends { type?: string }>(data: T, next: EventKind): T & { eventKind: EventKind } {
+// Al volver a evento también se quita la categoría Alquiler que venía con el tipo.
+export function withKind<T extends { type?: string; categoryId?: string }>(data: T, next: EventKind): T & { eventKind: EventKind } {
   const current = data.type ?? '';
-  const type =
-    next === 'alquiler' && !current.trim() ? 'Alquiler' : next === 'evento' && current === 'Alquiler' ? '' : current;
+  const clearRental = next === 'evento' && current === 'Alquiler';
+  const type = next === 'alquiler' && !current.trim() ? 'Alquiler' : clearRental ? '' : current;
+  if (clearRental) {
+    const { categoryId: _drop, ...rest } = data;
+    return { ...(rest as T), type, eventKind: next };
+  }
   return { ...data, type, eventKind: next };
 }
 

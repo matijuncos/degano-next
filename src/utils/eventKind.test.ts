@@ -137,3 +137,12 @@ describe('eventKind: revisión final', () => {
     expect(r.failed).toEqual(['https://b/evt-1/a.pdf']);
   });
 });
+
+describe('withKind y la categoría', () => {
+  it('al volver a evento se limpia la categoría Alquiler precargada', () => {
+    expect(withKind({ type: 'Alquiler', categoryId: 'c1' }, 'evento')).toEqual({ type: '', eventKind: 'evento' });
+  });
+  it('una categoría elegida a mano no se toca', () => {
+    expect(withKind({ type: 'Boda', categoryId: 'c2' }, 'evento')).toEqual({ type: 'Boda', categoryId: 'c2', eventKind: 'evento' });
+  });
+});
