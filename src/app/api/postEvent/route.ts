@@ -1,3 +1,4 @@
+import { withDerivedPaid } from '@/utils/eventPayment';
 import { MongoClient, ObjectId } from 'mongodb';
 import type { NextApiResponse } from 'next';
 import clientPromise, { DB_NAME } from '@/lib/mongodb';
@@ -155,8 +156,11 @@ export const POST = withAuth(async (context: AuthContext, req: Request) => {
       ...b,
       _id: new ObjectId(b._id)
     }));
+    // La versión de los pagos la maneja el servidor; "pagado total" se calcula (utils/eventPayment)
+    const { paymentRev: _rev, ...eventBody } = restBody;
     const document = {
-      ...restBody,
+      ...eventBody,
+      ...(eventBody.payment && typeof eventBody.payment === 'object' ? { payment: withDerivedPaid(eventBody.payment) } : {}),
       ...(eventKind !== 'alquiler' && { bands: bandsWithIds }),
       equipment,
       ...(!_id && { createdAt: timestamp }),

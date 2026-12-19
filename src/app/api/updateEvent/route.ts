@@ -1,3 +1,4 @@
+import { planPaymentWrite, revFilter } from '@/utils/eventPayment';
 import { MongoClient, ObjectId } from 'mongodb'; // Import ObjectId
 import type { NextApiResponse } from 'next';
 import clientPromise, { DB_NAME } from '@/lib/mongodb';
@@ -52,6 +53,14 @@ const conflictText = (conflicts: DateConflict[]) =>
   bookingConflictMessage(conflicts.map((c) => ({ name: c.name, code: c.code, busyWith: c.busyWith })));
 
 // Solo admin y manager pueden editar eventos
+// Los pagos cambiaron mientras tanto (otra pestaña, otro admin, "Saldar total"):
+// no se pisa nada. Con `event` = se guardó el resto y vuelve el evento actual.
+const paymentConflict = (event?: any) =>
+  NextResponse.json(
+    { error: 'Los pagos de este evento cambiaron mientras tanto. Se recargó la información: revisalo y volvé a intentar.', code: 'payment_conflict', ...(event ? { event } : {}) },
+    { status: 409 }
+  );
+
 export const PUT = withAuth(async (context: AuthContext, req: Request) => {
   try {
     const typedClientPromise: Promise<MongoClient> =
@@ -63,8 +72,9 @@ export const PUT = withAuth(async (context: AuthContext, req: Request) => {
     const {
       conflictResolutions,
       markNoticeSeen,
+      paymentRev: sentPaymentRev,
       ...body
-    }: { conflictResolutions?: ConflictResolution[]; markNoticeSeen?: string; [k: string]: any } =
+    }: { conflictResolutions?: ConflictResolution[]; markNoticeSeen?: string; paymentRev?: unknown; [k: string]: any } =
       // Las listas de archivos y la carpeta cambian solo por /api/eventFiles: una
       // copia vieja del evento ({...selectedEvent, ...}) no pisa una subida
       withoutFileFields(stripServerOnlyFields(await req.json()));
@@ -98,6 +108,26 @@ export const PUT = withAuth(async (context: AuthContext, req: Request) => {
     // vez creado, y un alquiler no guarda Show, Música, Timing ni Archivos.
     const { createdAt, updatedAt, ...rawUpdateData } = body;
     const updateData: any = sanitizeKindUpdate(rawUpdateData, eventKindOf(oldEvent));
+    delete updateData.paymentRev;
+
+    // PAGOS (utils/eventPayment): se guardan solo con su versión (Presupuesto).
+    // Sin versión = copia del evento de otra sección → se ignoran (una copia vieja
+    // nunca borra un pago). Versión vieja → 409 ANTES de cualquier efecto.
+    // "Pagado total" lo calcula el servidor. Solo admin.
+    let paymentRevGuard: number | null = null;
+    if ('payment' in updateData) {
+      const plan = getPermissions(context.role).canViewPayments
+        ? planPaymentWrite({ ...updateData, paymentRev: sentPaymentRev }, oldEvent)
+        : ({ action: 'ignore' } as const);
+      if (plan.action === 'conflict') return paymentConflict();
+      if (plan.action === 'write') {
+        updateData.payment = plan.payment;
+        updateData.paymentRev = plan.nextRev;
+        paymentRevGuard = plan.expectedRev;
+      } else {
+        delete updateData.payment;
+      }
+    }
 
     // CATEGORÍA (utils/eventCategories): solo si viene `categoryId`; el `type` sale
     // de su nombre. Un `type` suelto no pisa el de una categoría ya elegida.
@@ -393,13 +423,13 @@ export const PUT = withAuth(async (context: AuthContext, req: Request) => {
     }
 
     // Asegurar que updatedAt sea un timestamp y no sobrescribir createdAt
-    const event = await db
+    const runMainUpdate = (data: any, guard: number | null) => db
       .collection('events')
       .findOneAndUpdate(
-        { _id: new ObjectId(eventId) },
+        { _id: new ObjectId(eventId), ...(guard === null ? {} : revFilter(guard)) },
         {
           $set: {
-            ...updateData,
+            ...data,
             ...(markNoticeSeen
               ? {
                   'equipmentChangeNotices.$[n].seenAt': new Date().toISOString(),
@@ -414,6 +444,15 @@ export const PUT = withAuth(async (context: AuthContext, req: Request) => {
           ...(markNoticeSeen ? { arrayFilters: [{ 'n.id': String(markNoticeSeen) }] } : {})
         }
       );
+    let event = await runMainUpdate(updateData, paymentRevGuard);
+    let paymentLost = false;
+    if (!event && paymentRevGuard !== null) {
+      // Otro guardado de pagos ganó la carrera: se guarda el resto SIN los pagos
+      const { payment: _p, paymentRev: _r, ...rest } = updateData;
+      event = await runMainUpdate(rest, null);
+      if (!event) return NextResponse.json({ error: 'No se encontró el evento' }, { status: 404 });
+      paymentLost = true;
+    }
 
     // PERF: detectar si cambió algo relacionado a equipamiento. Los scheduledUses
     // dependen de: equipos, fechas, lugar, tipo y nombre del evento. Si nada de eso
@@ -691,6 +730,7 @@ export const PUT = withAuth(async (context: AuthContext, req: Request) => {
       );
     }
 
+    if (paymentLost) return paymentConflict(sanitizeEventForRole(event, context.role));
     return NextResponse.json(
       { event: sanitizeEventForRole(event, context.role), ...(applied.length ? { applied } : {}) },
       { status: 201 }

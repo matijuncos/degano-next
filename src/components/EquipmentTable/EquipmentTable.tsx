@@ -334,7 +334,8 @@ const EquipmentTable = () => {
         headers: {
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify(eventEquipment)
+        // Sin los pagos: los guarda solo Presupuesto, con su versión (utils/eventPayment)
+        body: JSON.stringify((({ payment: _p, paymentRev: _r, ...rest }: any) => rest)(eventEquipment))
       });
       const data = await response.json();
 

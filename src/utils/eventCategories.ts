@@ -28,6 +28,11 @@ export const INITIAL_CATEGORIES: string[] = [
   'Cumpleaños de 70',
   'Cumpleaños de 80',
   'Cumpleaños de 90',
+  // Agregados 18/12/2026 (lo que pidió Juan + lo que aparece en los eventos)
+  'Fiesta de Egresados',
+  'Colación',
+  'Evento Escolar',
+  'Bar / Bat Mitzvá',
   'Otros'
 ];
 
@@ -108,7 +113,34 @@ const OLD_TYPE_MAP: Record<string, string> = {
   corporativo: 'Empresarial / Corporativo',
   'show en vivo': 'Show en Vivo',
   alquiler: 'Alquiler',
-  'cumpleanos de 1': 'Otros' // error de carga (pedido del usuario)
+  'cumpleanos de 1': 'Otros', // error de carga (pedido del usuario)
+  // Agregados 18/12/2026. Lo ambiguo (Evento, Presentación, Evento Recreativo,
+  // Bodas de Oro, Pre Boda, Sunset…) sigue sin categoría para asignar a mano.
+  'fiesta de egresados': 'Fiesta de Egresados',
+  egresados: 'Fiesta de Egresados',
+  colacion: 'Colación',
+  'bat mitzva': 'Bar / Bat Mitzvá',
+  'bat mitzvah': 'Bar / Bat Mitzvá',
+  'bar mitzva': 'Bar / Bat Mitzvá',
+  'bar mitzvah': 'Bar / Bat Mitzvá',
+  'evento kinder': 'Evento Escolar',
+  'evento primario': 'Evento Escolar',
+  'inicio ciclo lectivo': 'Evento Escolar',
+  'acto de fin de ano': 'Evento Escolar',
+  'fiesta del maestro': 'Evento Escolar',
+  'feria de ciencias': 'Evento Escolar',
+  'evento escolar': 'Evento Escolar',
+  'sunset empresarial': 'Empresarial / Corporativo',
+  'work day': 'Empresarial / Corporativo',
+  'working day': 'Empresarial / Corporativo',
+  conferencia: 'Empresarial / Corporativo',
+  'conferencia de prensa': 'Empresarial / Corporativo',
+  asamblea: 'Empresarial / Corporativo',
+  'aniversario empresa': 'Empresarial / Corporativo',
+  multiempresarial: 'Empresarial / Corporativo',
+  mltiempresarial: 'Empresarial / Corporativo',
+  'fiesta del trabajador': 'Empresarial / Corporativo',
+  inauguracion: 'Empresarial / Corporativo'
 };
 const BIRTHDAY_AGES = new Set(['40', '50', '55', '60', '70', '80', '90']);
 

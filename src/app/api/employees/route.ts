@@ -1,4 +1,5 @@
 // src/app/api/employees/route.ts
+import { STATS_LAYOUTS } from '@/lib/statsLayoutServer';
 import { NextResponse } from 'next/server';
 import clientPromise, { DB_NAME } from '@/lib/mongodb';
 import { ObjectId } from 'mongodb';
@@ -53,6 +54,12 @@ async function migrateEmployeeRefs(db: any, fromId: string, toId: string) {
     await db.collection(coll).updateMany({ memberIds: fromId }, { $pull: { memberIds: fromId } });
   }
   await db.collection('tasks').updateMany({ assigneeId: fromId }, { $set: { assigneeId: toId } });
+  // Pantallas de Estadísticas: si el registro de STAFF ya tiene las suyas, ganan
+  const layouts = db.collection(STATS_LAYOUTS);
+  if (await layouts.findOne({ employeeId: fromId }, { projection: { _id: 1 } })) {
+    if (await layouts.findOne({ employeeId: toId }, { projection: { _id: 1 } })) await layouts.deleteOne({ employeeId: fromId });
+    else await layouts.updateOne({ employeeId: fromId }, { $set: { employeeId: toId } });
+  }
 }
 
 // Datos internos del vínculo con el login: no salen de esta API. La póliza de

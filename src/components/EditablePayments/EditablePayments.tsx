@@ -2,7 +2,7 @@
 import { useDeganoCtx } from '@/context/DeganoContext';
 import { keepFileLists } from '@/utils/eventFileAppend';
 import useNotification from '@/hooks/useNotification';
-import { Box, Button, Flex, Group, Input, Text, Divider, ActionIcon, FileButton } from '@mantine/core';
+import { Box, Button, Flex, Group, Input, Text, Divider, ActionIcon, FileButton, Modal, Stack } from '@mantine/core';
 import { DatePickerInput } from '@mantine/dates';
 import { IconCheck, IconTrash, IconPlus, IconUpload, IconFile, IconEye, IconX } from '@tabler/icons-react';
 import React, { useState, useMemo, useEffect } from 'react';
@@ -14,6 +14,9 @@ import { IconPencil } from '@tabler/icons-react';
 import GenerateReciboButton from '@/components/RemitoRecibo/GenerateReciboButton';
 import { safeReciboName } from '@/utils/reciboName';
 import { openS3File } from '@/utils/s3Utils';
+import { parseMoney, paymentRemaining, paymentTotal, revOf } from '@/utils/eventPayment';
+import { SETTLE_LABEL, settleEvent, todayAr } from '@/utils/eventPaymentClient';
+import { mergeAnnexEdit, savePaymentWithRetry } from '@/utils/eventPaymentSave';
 
 const MAX_FILE_SIZE_MB = 10;
 const MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024;
@@ -24,6 +27,29 @@ const getCleanFileName = (url: string) => {
   const fileName = parts[parts.length - 1];
   return fileName.length > 22 ? decodeURIComponent(fileName.slice(22)) : decodeURIComponent(fileName);
 };
+
+// Archivos de presupuesto guardados (compat: eventos viejos con un solo budgetFileUrl)
+const budgetFilesOf = (p: any): BudgetFile[] =>
+  p?.budgetFiles ||
+  (p?.budgetFileUrl ? [{ id: 'legacy', url: p.budgetFileUrl, fileName: getCleanFileName(p.budgetFileUrl), uploadedAt: '' }] : []);
+
+// Sube un archivo de presupuesto a S3 (URL firmada). Tira error si algo falla:
+// nunca se guarda en el evento la URL de un archivo que no se subió.
+async function uploadBudgetFile(body: Blob, fileName: string, fileType: string): Promise<string> {
+  const res = await fetch('/api/uploadToS3', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fileName, fileType, bucket: 'budgets' })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.signedUrl || !data.url) throw new Error(data.error || `No se pudo subir "${fileName}"`);
+  const put = await fetch(data.signedUrl, { method: 'PUT', headers: { 'Content-Type': fileType }, body });
+  if (!put.ok) throw new Error(`No se pudo subir "${fileName}"`);
+  return data.url;
+}
+
+// Un cambio que ya no se puede aplicar (ej. editar un pago que borraron en otro lado)
+class PaymentOpError extends Error {}
 
 const EditablePayments = () => {
   const { selectedEvent, setSelectedEvent, setLoading, updateEventInList } = useDeganoCtx();
@@ -131,15 +157,11 @@ const EditablePayments = () => {
       amount: parseFormattedNumber(a.amount)
     }));
 
-    const eventUpdated = {
-      ...selectedEvent,
-      payment: {
-        ...selectedEvent!.payment,
-        annexes: cleanedAnnexes
-      }
-    };
-    await updateEvent(eventUpdated);
-    setHasAnnexChanges(false);
+    // Solo los cambios del usuario sobre lo guardado (si otra pestaña agregó un anexo, queda)
+    const baseAnnexes = (selectedEvent?.payment?.annexes || []) as BudgetAnnex[];
+    if (await savePayment((p) => ({ ...p, annexes: mergeAnnexEdit(baseAnnexes, cleanedAnnexes, p.annexes || []) }))) {
+      setHasAnnexChanges(false);
+    }
   };
 
   // Funciones para manejar archivos de presupuesto
@@ -162,23 +184,7 @@ const EditablePayments = () => {
       const uploadedFiles: BudgetFile[] = [];
 
       for (const file of files) {
-        const res = await fetch('/api/uploadToS3', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            fileName: file.name,
-            fileType: file.type,
-            bucket: 'budgets'
-          })
-        });
-        const { signedUrl, url } = await res.json();
-
-        await fetch(signedUrl, {
-          method: 'PUT',
-          headers: { 'Content-Type': file.type },
-          body: file
-        });
-
+        const url = await uploadBudgetFile(file, file.name, file.type);
         uploadedFiles.push({
           id: Math.random().toString(36).slice(2, 11),
           url,
@@ -187,20 +193,17 @@ const EditablePayments = () => {
         });
       }
 
-      const newBudgetFiles = [...budgetFiles, ...uploadedFiles];
-      setBudgetFiles(newBudgetFiles);
-
-      const eventUpdated = {
-        ...selectedEvent,
-        payment: {
-          ...selectedEvent!.payment,
-          budgetFiles: newBudgetFiles
+      // Se AGREGAN a los guardados (si otro cambió la lista mientras tanto, no se pisa)
+      await savePayment((p) => {
+        const saved = budgetFilesOf(p);
+        if (saved.length + uploadedFiles.length > MAX_BUDGET_FILES) {
+          throw new PaymentOpError(`Máximo ${MAX_BUDGET_FILES} archivos: ya se cargaron otros mientras tanto.`);
         }
-      };
-      await updateEvent(eventUpdated);
-    } catch (error) {
+        return { ...p, budgetFiles: [...saved, ...uploadedFiles] };
+      });
+    } catch (error: any) {
       console.error('Error uploading files:', error);
-      notify({ type: 'defaultError', message: 'Error al subir archivo(s)' });
+      notify({ type: 'defaultError', message: error?.message || 'Error al subir archivo(s)' });
     } finally {
       setUploading(false);
     }
@@ -208,30 +211,22 @@ const EditablePayments = () => {
 
   const handleDeleteBudgetFile = async (fileToDelete: BudgetFile) => {
     // Optimista: sacar el archivo de la UI al instante (feedback inmediato)
-    const newBudgetFiles = budgetFiles.filter(f => f.id !== fileToDelete.id);
-    setBudgetFiles(newBudgetFiles);
+    const before = budgetFiles;
+    setBudgetFiles(budgetFiles.filter((f) => f.id !== fileToDelete.id));
 
-    // Borrar de S3 en segundo plano (fire-and-forget; si falla, solo queda el objeto huérfano)
+    // Primero sacarlo del evento; recién si se guardó, borrarlo de S3 (si falla lo
+    // primero, el archivo no se pierde y vuelve a la lista)
+    const ok = await savePayment((p) => ({ ...p, budgetFiles: budgetFilesOf(p).filter((f) => f.id !== fileToDelete.id) }));
+    if (!ok) {
+      setBudgetFiles(before);
+      return;
+    }
+    // Fire-and-forget: si falla, solo queda el objeto huérfano en S3
     fetch('/api/deleteFromS3', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url: fileToDelete.url, bucket: 'budgets' })
     }).catch((error) => console.error('Error deleting from S3:', error));
-
-    // Persistir el evento sin el archivo
-    try {
-      const eventUpdated = {
-        ...selectedEvent,
-        payment: {
-          ...selectedEvent!.payment,
-          budgetFiles: newBudgetFiles
-        }
-      };
-      await updateEvent(eventUpdated);
-    } catch (error) {
-      console.error('Error deleting file:', error);
-      notify({ type: 'defaultError', message: 'Error al eliminar el archivo' });
-    }
   };
 
   // Calcular el costo total de renta del equipamiento
@@ -241,34 +236,103 @@ const EditablePayments = () => {
       0
     ) || 0;
   }, [selectedEvent?.equipment]);
-  const updateEvent = async (event: any) => {
+  // Trae el evento guardado (después de un conflicto de versión)
+  const fetchFreshEvent = async () => {
+    if (!selectedEvent?._id) return null;
+    try {
+      const res = await fetch(`/api/getEvent?id=${selectedEvent._id}`, { cache: 'no-store' });
+      const data = await res.json().catch(() => ({}));
+      return res.ok && data.event ? data.event : null;
+    } catch (e) {
+      console.error('[EditablePayments] recargar evento', e);
+      return null;
+    }
+  };
+  const reloadEvent = async () => {
+    const fresh = await fetchFreshEvent();
+    if (fresh) setSelectedEvent((prev: any) => keepFileLists(fresh, prev));
+  };
+
+  // Guarda SOLO los pagos (regla 10), con su versión. `op` es EL CAMBIO (agregar
+  // este pago, cambiar los anexos…): si los pagos cambiaron mientras tanto (otra
+  // pestaña, otro admin, "Saldar total" desde Estadísticas) se vuelve a aplicar
+  // sobre lo último guardado, sin pisar nada (utils/eventPaymentSave). true = guardado.
+  const savePayment = async (op: (payment: any) => any): Promise<boolean> => {
+    if (!selectedEvent?._id) return false;
     setLoading(true);
     notify({ loading: true });
-
-    const timeStamp = new Date().toISOString();
     try {
-      const response = await fetch(`/api/updateEvent?id=${timeStamp}`, {
-        method: 'PUT',
-        cache: 'no-store',
-        headers: {
-          'Content-Type': 'application/json'
+      const r = await savePaymentWithRetry({
+        base: selectedEvent,
+        op,
+        put: async (body) => {
+          const res = await fetch(`/api/updateEvent?id=${new Date().toISOString()}`, {
+            method: 'PUT',
+            cache: 'no-store',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+          });
+          return { status: res.status, data: await res.json().catch(() => ({})) };
         },
-        body: JSON.stringify(event)
+        fetchFresh: fetchFreshEvent,
+        onFresh: (fresh) => setSelectedEvent((prev: any) => keepFileLists(fresh, prev))
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Error al actualizar');
-      const updatedEvent = data.event || event;
+      if (!r.ok) {
+        notify({ type: 'defaultError', message: r.error });
+        return false;
+      }
       notify();
-      // Conserva archivos y videos que la respuesta no trae (ver keepFileLists)
-      setSelectedEvent((prev: any) => keepFileLists(updatedEvent, prev));
-      updateEventInList(updatedEvent);
-    } catch (error) {
-      notify({ type: 'defaultError' });
-      console.log(error);
+      if (r.event) {
+        // Conserva archivos y videos que la respuesta no trae (ver keepFileLists)
+        setSelectedEvent((prev: any) => keepFileLists(r.event, prev));
+        updateEventInList(r.event);
+      } else {
+        await reloadEvent();
+      }
+      return true;
+    } catch (error: any) {
+      // Sin conexión o un cambio que ya no se puede aplicar: se avisa, nada queda colgado
+      console.error('[EditablePayments] guardar', error);
+      notify({
+        type: 'defaultError',
+        message: error instanceof PaymentOpError ? error.message : 'Sin conexión: no se guardó. Volvé a intentar.'
+      });
+      return false;
     } finally {
       setLoading(false);
     }
   };
+
+  // "Saldar total": un pago por lo que falta (mismo botón que la ventana Falta cobrar)
+  const [settleOpen, setSettleOpen] = useState(false);
+  const [settleDay, setSettleDay] = useState<Date | null>(null);
+  const [settling, setSettling] = useState(false);
+  const settleRemaining = paymentRemaining(selectedEvent?.payment);
+  const openSettle = () => {
+    const [y, m, d] = todayAr().split('-').map(Number);
+    setSettleDay(new Date(y, m - 1, d));
+    setSettleOpen(true);
+  };
+  const doSettle = async () => {
+    if (!selectedEvent?._id || !settleDay) return;
+    const day = `${settleDay.getFullYear()}-${String(settleDay.getMonth() + 1).padStart(2, '0')}-${String(settleDay.getDate()).padStart(2, '0')}`;
+    setSettling(true);
+    const out = await settleEvent({ eventId: selectedEvent._id, expected: settleRemaining, date: day, paymentRev: revOf(selectedEvent) });
+    setSettling(false);
+    if (!out.ok) {
+      if (out.conflict) await reloadEvent();
+      // Ya no tiene saldo: no hay nada que confirmar
+      if (out.code === 'nothing_pending') setSettleOpen(false);
+      notify({ type: 'defaultError', message: out.error });
+      return;
+    }
+    setSettleOpen(false);
+    const updated = { ...selectedEvent, payment: out.data.payment, paymentRev: out.data.paymentRev };
+    setSelectedEvent((prev: any) => (prev ? { ...prev, payment: out.data.payment, paymentRev: out.data.paymentRev } : prev));
+    updateEventInList(updated);
+    notify({ message: 'Pago registrado: el evento quedó pagado' });
+  };
+
   // Sube un Recibo generado a S3 y lo agrega a los archivos del evento,
   // numerado por evento (Recibo 1, Recibo 2, ...) para diferenciar cuál es el más nuevo.
   const saveGeneratedPdf = async (blob: Blob, cliente: string) => {
@@ -285,22 +349,7 @@ const EditablePayments = () => {
     // El nombre se escribe libre: se limpia para el nombre del archivo en S3
     const fileName = `Recibo - ${safeReciboName(cliente)} - ${fecha}.pdf`;
     try {
-      const res = await fetch('/api/uploadToS3', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fileName,
-          fileType: 'application/pdf',
-          bucket: 'budgets'
-        })
-      });
-      const { signedUrl, url } = await res.json();
-
-      await fetch(signedUrl, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/pdf' },
-        body: blob
-      });
+      const url = await uploadBudgetFile(blob, fileName, 'application/pdf');
 
       const newFile: BudgetFile = {
         id: Math.random().toString(36).slice(2, 11),
@@ -308,28 +357,24 @@ const EditablePayments = () => {
         fileName,
         uploadedAt: new Date().toISOString()
       };
-      const newBudgetFiles = [...budgetFiles, newFile];
-      setBudgetFiles(newBudgetFiles);
-
-      const eventUpdated = {
-        ...selectedEvent,
-        payment: { ...selectedEvent!.payment, budgetFiles: newBudgetFiles }
-      };
-      await updateEvent(eventUpdated);
-    } catch (error) {
+      await savePayment((p) => {
+        const saved = budgetFilesOf(p);
+        if (saved.length >= MAX_BUDGET_FILES) {
+          throw new PaymentOpError(`Máximo ${MAX_BUDGET_FILES} archivos. No se guardó el recibo.`);
+        }
+        return { ...p, budgetFiles: [...saved, newFile] };
+      });
+    } catch (error: any) {
       console.error('Error guardando recibo en el evento:', error);
-      notify({ type: 'defaultError', message: 'No se pudo guardar el recibo en el evento' });
+      notify({ type: 'defaultError', message: error?.message || 'No se pudo guardar el recibo en el evento' });
     }
   };
 
-  const handleEdit = () => {
+  const handleEdit = async () => {
     if (isEditing) {
       const numericValue = parseFormattedNumber(editedTotalToPay.toString());
-      const eventUpdated = {
-        ...selectedEvent,
-        payment: { ...selectedEvent!.payment, totalToPay: numericValue }
-      };
-      updateEvent(eventUpdated);
+      // Sale de edición solo si se guardó (si no, lo tipeado queda para reintentar)
+      if (!(await savePayment((p) => ({ ...p, totalToPay: numericValue })))) return;
     } else {
       // Al empezar a editar, formatear el valor actual
       const currentValue = selectedEvent?.payment.totalToPay || '';
@@ -380,20 +425,9 @@ const EditablePayments = () => {
       amount: parseFormattedNumber(paymentToSave.amount || '')
     };
 
-    const eventUpdated = {
-      ...selectedEvent,
-      payment: {
-        ...selectedEvent!.payment,
-        subsequentPayments: [
-          ...(selectedEvent!.payment.subsequentPayments || []),
-          cleanedPayment
-        ]
-      }
-    };
-
-    // Remover el pago del estado local de nuevos pagos
-    setNewPayments(newPayments.filter(p => p.id !== paymentId));
-    await updateEvent(eventUpdated);
+    const ok = await savePayment((p) => ({ ...p, subsequentPayments: [...(p.subsequentPayments || []), cleanedPayment] }));
+    // Solo si se guardó: si no, lo tipeado sigue en pantalla para reintentar
+    if (ok) setNewPayments((list) => list.filter((x) => x.id !== paymentId));
   };
 
   // Funciones para EDITAR pagos existentes
@@ -414,46 +448,22 @@ const EditablePayments = () => {
   const saveEditedPayment = async () => {
     if (!editingPaymentId) return;
 
-    const updatedSubsequentPayments = selectedEvent!.payment.subsequentPayments?.map((p: any) =>
-      p.id === editingPaymentId
-        ? {
-            ...p,
-            amount: parseFormattedNumber(editedPaymentAmount),
-            date: editedPaymentDate,
-            description: editedPaymentDescription.trim()
-          }
-        : p
-    );
-
-    const eventUpdated = {
-      ...selectedEvent,
-      payment: {
-        ...selectedEvent!.payment,
-        subsequentPayments: updatedSubsequentPayments
-      }
+    const id = editingPaymentId;
+    const changes = {
+      amount: parseFormattedNumber(editedPaymentAmount),
+      date: editedPaymentDate,
+      description: editedPaymentDescription.trim()
     };
-
-    setEditingPaymentId(null);
-    setEditedPaymentAmount('');
-    setEditedPaymentDate(null);
-    setEditedPaymentDescription('');
-    await updateEvent(eventUpdated);
+    const ok = await savePayment((pay) => {
+      const list = pay.subsequentPayments || [];
+      if (!list.some((x: any) => x.id === id)) throw new PaymentOpError('Ese pago ya no está: lo borraron en otro lado.');
+      return { ...pay, subsequentPayments: list.map((x: any) => (x.id === id ? { ...x, ...changes } : x)) };
+    });
+    if (ok) cancelEditingPayment();
   };
 
   const deleteExistingPayment = async (paymentId: string) => {
-    const updatedSubsequentPayments = selectedEvent!.payment.subsequentPayments?.filter(
-      (p: any) => p.id !== paymentId
-    );
-
-    const eventUpdated = {
-      ...selectedEvent,
-      payment: {
-        ...selectedEvent!.payment,
-        subsequentPayments: updatedSubsequentPayments
-      }
-    };
-
-    await updateEvent(eventUpdated);
+    await savePayment((pay) => ({ ...pay, subsequentPayments: (pay.subsequentPayments || []).filter((x: any) => x.id !== paymentId) }));
   };
 
   // ── Editar / eliminar el Adelanto (pago inicial) ──
@@ -478,38 +488,20 @@ const EditablePayments = () => {
   };
 
   const saveEditedUpfront = async () => {
-    const eventUpdated = {
-      ...selectedEvent,
-      payment: {
-        ...selectedEvent!.payment,
-        upfrontAmount: parseFormattedNumber(editedUpfrontAmount),
-        upfrontDescription: editedUpfrontDescription.trim(),
-        ...(editedUpfrontDate ? { partialPaymentDate: editedUpfrontDate } : {})
-      }
+    const changes = {
+      upfrontAmount: parseFormattedNumber(editedUpfrontAmount),
+      upfrontDescription: editedUpfrontDescription.trim(),
+      ...(editedUpfrontDate ? { partialPaymentDate: editedUpfrontDate } : {})
     };
-    setEditingUpfront(false);
-    setEditedUpfrontAmount('');
-    setEditedUpfrontDate(null);
-    setEditedUpfrontDescription('');
-    await updateEvent(eventUpdated);
+    if (await savePayment((p) => ({ ...p, ...changes }))) cancelEditingUpfront();
   };
 
   const deleteUpfront = async () => {
-    const eventUpdated = {
-      ...selectedEvent,
-      payment: {
-        ...selectedEvent!.payment,
-        upfrontAmount: ''
-      }
-    };
-    await updateEvent(eventUpdated);
+    await savePayment((p) => ({ ...p, upfrontAmount: '' }));
   };
 
-  const baseBudget = Number(selectedEvent?.payment?.totalToPay) || 0;
-  const annexesSum = selectedEvent?.payment?.annexes?.reduce(
-    (sum: number, annex: any) => sum + Number(annex.amount), 0
-  ) || 0;
-  const totalBudget = baseBudget + annexesSum;
+  // Misma cuenta que Estadísticas y el servidor (utils/eventPayment)
+  const totalBudget = paymentTotal(selectedEvent?.payment);
 
   // Collect all payments in order
   const allPayments: { amount: number; label: string; id?: string; date?: any; raw?: any }[] = [];
@@ -518,7 +510,7 @@ const EditablePayments = () => {
       ? new Date(selectedEvent.payment.partialPaymentDate).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' })
       : '';
     allPayments.push({
-      amount: Number(selectedEvent.payment.upfrontAmount),
+      amount: parseMoney(selectedEvent.payment.upfrontAmount),
       label: `Adelanto${date ? ` ${date}` : ''}${selectedEvent.payment.upfrontDescription ? ` - (${selectedEvent.payment.upfrontDescription})` : ''}`,
       id: '__upfront__'
     });
@@ -529,7 +521,7 @@ const EditablePayments = () => {
         ? new Date(p.date).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' })
         : '';
       allPayments.push({
-        amount: Number(p.amount),
+        amount: parseMoney(p.amount),
         label: `${p.description || 'Pago'}${date ? ` ${date}` : ''}`,
         id: p.id,
         date: p.date,
@@ -600,7 +592,7 @@ const EditablePayments = () => {
             />
           ) : (
             <Text size='sm'>
-              {formatPrice(baseBudget)} - Presupuesto inicial
+              {formatPrice(parseMoney(selectedEvent?.payment?.totalToPay))} - Presupuesto inicial
             </Text>
           )}
           <ProtectedAction requiredPermission='canViewPayments'>
@@ -616,7 +608,7 @@ const EditablePayments = () => {
             {selectedEvent.payment.annexes.map((annex: BudgetAnnex, idx: number) => (
               <Flex key={annex.id || idx} gap='sm' mb='xs' align='center'>
                 <Text size='sm' style={{ flex: 1 }}>
-                  {formatPrice(Number(annex.amount))} - {annex.description}
+                  {formatPrice(parseMoney(annex.amount))} - {annex.description}
                 </Text>
                 {can('canEditPayments') && (
                   <ActionIcon
@@ -744,7 +736,7 @@ const EditablePayments = () => {
                   ) : (
                     <Flex gap='8px' align='center' mb={4}>
                       <Text size='sm' c='red'>
-                        -{formatPrice(Number(selectedEvent.payment.upfrontAmount))} - (Adelanto{selectedEvent.payment.partialPaymentDate ? ` ${new Date(selectedEvent.payment.partialPaymentDate).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' })}` : ''}){selectedEvent.payment.upfrontDescription ? ` - (${selectedEvent.payment.upfrontDescription})` : ''}
+                        -{formatPrice(parseMoney(selectedEvent.payment.upfrontAmount))} - (Adelanto{selectedEvent.payment.partialPaymentDate ? ` ${new Date(selectedEvent.payment.partialPaymentDate).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' })}` : ''}){selectedEvent.payment.upfrontDescription ? ` - (${selectedEvent.payment.upfrontDescription})` : ''}
                       </Text>
                       {can('canEditPayments') && (
                         <ActionIcon
@@ -770,7 +762,7 @@ const EditablePayments = () => {
                       )}
                     </Flex>
                   )}
-                  {(() => { runningBalance -= Number(selectedEvent.payment.upfrontAmount); return null; })()}
+                  {(() => { runningBalance -= parseMoney(selectedEvent.payment.upfrontAmount); return null; })()}
                   <Divider variant='dashed' size='sm' my='xs' style={{ borderColor: '#C9C9C9' }} />
                   <Text size='sm' fw={selectedEvent.payment.subsequentPayments?.length ? 400 : 600} mb={4}>
                     {formatPrice(runningBalance)}
@@ -780,7 +772,7 @@ const EditablePayments = () => {
 
               {/* Pagos parciales existentes */}
               {selectedEvent.payment.subsequentPayments?.map((payment: any, idx: number) => {
-                runningBalance -= Number(payment.amount);
+                runningBalance -= parseMoney(payment.amount);
                 const isLast = idx === (selectedEvent.payment.subsequentPayments?.length || 0) - 1;
                 return (
                   <Box key={payment.id} my='xs'>
@@ -819,7 +811,7 @@ const EditablePayments = () => {
                     ) : (
                       <Flex gap='8px' align='center'>
                         <Text size='sm' c='red'>
-                          -{formatPrice(Number(payment.amount))} - ({payment.description || 'Pago'}{payment.date ? ` ${new Date(payment.date).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' })}` : ''})
+                          -{formatPrice(parseMoney(payment.amount))} - ({payment.description || 'Pago'}{payment.date ? ` ${new Date(payment.date).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' })}` : ''})
                         </Text>
                         {can('canEditPayments') && (
                           <ActionIcon color='blue' variant='subtle' size='sm' onClick={() => startEditingPayment(payment)}>
@@ -909,9 +901,16 @@ const EditablePayments = () => {
         {!newPayments.length && (
           <Box mt='md'>
             <ProtectedAction requiredPermission='canViewPayments'>
-              <Button variant='light' size='xs' leftSection={<IconPlus size={14} />} onClick={addPayment}>
-                Agregar pago
-              </Button>
+              <Group gap='xs'>
+                <Button variant='light' size='xs' leftSection={<IconPlus size={14} />} onClick={addPayment}>
+                  Agregar pago
+                </Button>
+                {can('canCreatePayments') && settleRemaining > 0 && (
+                  <Button variant='filled' size='xs' leftSection={<IconCheck size={14} />} onClick={openSettle}>
+                    {SETTLE_LABEL}
+                  </Button>
+                )}
+              </Group>
             </ProtectedAction>
           </Box>
         )}
@@ -978,6 +977,28 @@ const EditablePayments = () => {
           </Group>
         </>
       )}
+      <Modal opened={settleOpen} onClose={() => !settling && setSettleOpen(false)} title={SETTLE_LABEL} centered>
+        <Stack gap='sm'>
+          <Text size='sm'>
+            Se registra un pago de <b>{formatPrice(Math.ceil(settleRemaining))}</b> (lo que falta) y el evento queda pagado.
+          </Text>
+          <DatePickerInput
+            label='Fecha del pago'
+            value={settleDay}
+            onChange={(val: any) => setSettleDay(parseLocalDate(val))}
+            valueFormat='DD/MM/YYYY'
+            maxDate={new Date()}
+          />
+          <Group justify='flex-end' gap='xs'>
+            <Button variant='default' onClick={() => setSettleOpen(false)} disabled={settling}>
+              Volver
+            </Button>
+            <Button onClick={doSettle} loading={settling} disabled={!settleDay}>
+              Registrar pago
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
     </>
   );
 };

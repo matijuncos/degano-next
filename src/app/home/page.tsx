@@ -15,7 +15,8 @@ import {
   IconVinyl,
   IconCash,
   IconReceipt,
-  IconMapPin
+  IconMapPin,
+  IconChartBar
 } from '@tabler/icons-react';
 import NextEvents from '@/components/NextEvents/NextEvents';
 import styles from './HomePage.module.css';
@@ -71,7 +72,9 @@ const Home = () => {
       Icon: IconLayoutKanban
     },
     ...(isAdmin ? [{ label: 'Cobros STAFF', path: '/cobros-staff', Icon: IconCash }] : []),
-    ...(employee?.isStaff ? [{ label: 'Mis cobros', path: '/mis-cobros', Icon: IconReceipt }] : [])
+    ...(employee?.isStaff ? [{ label: 'Mis cobros', path: '/mis-cobros', Icon: IconReceipt }] : []),
+    // Estadísticas: solo admin (igual que el menú)
+    ...(isAdmin ? [{ label: 'Estadísticas', path: '/estadisticas', Icon: IconChartBar }] : [])
   ];
   const itemVariants = {
     hidden: { x: -200, opacity: 0 },

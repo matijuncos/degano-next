@@ -187,6 +187,8 @@ Checklist antes de dar algo por terminado:
 6. **Listas livianas, detalle completo al clickear** (ej. `/api/getEvents` liviano, `/api/getEvent?id=` completo).
 7. **Ante un lag visual, revisar re-renders antes que CSS.** Para cambios solo cosméticos (resaltar una fila) actualizar el DOM directo en vez de un estado que re-renderiza toda la lista.
 8. Al entregar una feature, decir cuántas requests hace y qué se muestra mientras carga.
+9. **Todo clic responde al instante (pedido del usuario, 18/12/2026).** Nunca un clic sin feedback mientras algo carga o navega: abrir un evento, ir a otra página, guardar. Mínimo y performante: el elemento tocado muestra que está trabajando ("Abriendo…" con ruedita en la fila, botón con `loading`) + `setLoadingCursor(true)` antes de `router.push` (el cursor solo no alcanza: en celular no se ve). Ej.: filas de "Falta cobrar" en Estadísticas.
+10. **Volver atrás devuelve al usuario donde estaba (pedido del usuario, 18/12/2026).** Si desde una ventana/lista se abre otra página, al volver con "atrás" se reabre esa ventana (estado en la URL, ej. `?falta=1`) y se muestra/marca el ítem que se abrió (ej. `sessionStorage` + `scrollIntoView`). Nunca volver a una pantalla "en cero".
 
 ### 7. Cobros de STAFF (CRÍTICO)
 
@@ -306,6 +308,7 @@ src/
 │   │   ├── staffRoles/     # Catálogo de roles de STAFF con montos (admin) / nombres (resto)
 │   │   ├── eventVideos/    # Videos del evento en Google Drive (regla 12)
 │   │   ├── cron/           # Crons de Vercel (eventVideos, protegido con CRON_SECRET)
+│   │   ├── stats/          # Estadísticas (solo admin): informe, /detail (ventanas) y /layout (gráficos por pantalla)
 │   │   └── ...
 │   ├── new-event/          # Página crear evento (formulario 10 tabs)
 │   ├── event/[id]/         # Página editar evento
@@ -356,6 +359,7 @@ src/
 | `price_batches` | Lotes del aumento masivo de precios de equipos (para deshacer el último) |
 | `event_videos` | Videos del evento en Google Drive, por `folderId`; vencimiento calculado (ver regla 12) |
 | `staff_ledger` | Cuenta corriente de cobros de STAFF: montos por evento, extras, pagos y adelantos (ver regla 7) |
+| `stats_layouts` | Qué gráficos ve cada persona en cada pantalla de Estadísticas (`employeeId` string único; pantalla `null` = diseño original). Lógica en `/src/utils/stats/statsLayout.ts`; viaja con `/api/stats`, se guarda con `PUT /api/stats/layout` (solo admin) |
 
 ## Convenciones de Código
 
@@ -428,8 +432,9 @@ En el diseño, listar estos puntos de integración explícitamente para que el u
 1. `npx tsc --noEmit`, `npx next lint --quiet`, `npm test` y diagnósticos del editor sin errores.
 2. **Revisión independiente** (subagente revisor, modelo más capaz) de TODO lo nuevo desde la última revisión: bugs con escenario concreto, reglas de este archivo (sobre todo equipos/disponibilidad, permisos, cuerpos parciales, performance).
 3. Arreglar lo Crítico/Importante con test que falle primero; lo menor se informa al usuario.
-4. `next build` si :3000 está libre (si no, pedirle al usuario que lo corra con su server apagado).
-5. Decir explícitamente qué se revisó, qué se arregló y qué quedó pendiente. Sin esto, NO se dice "listo para prod".
+4. **Diseño en varios anchos (pedido del usuario, 18/12/2026):** toda pantalla nueva o tocada se mide en el navegador a 390, 768, 900, 1100, 1440 y 1920 px: sin lugar sobrante en filas de paneles (2 paneles → 50/50, 3 → 33 %), nada que se pise (ej. círculos), tablas sin columnas cortadas, sin scroll de costado de la página, textos/etiquetas sin partirse feo. Medirlo (getBoundingClientRect/scrollWidth), no solo mirar una captura. Gráficos con leyenda y detalle al tocar un punto. **Todo lo abreviado lleva el texto completo al pasar el mouse** (`title`): encabezados ("Entra (est.)", "Terc."), montos en millones ("$95,3 M" → `Money`/`moneyFull`), "6 ev.", "Sáb", meses cortos (pedido del usuario, 18/12/2026).
+5. `next build` si :3000 está libre (si no, pedirle al usuario que lo corra con su server apagado).
+6. Decir explícitamente qué se revisó, qué se arregló y qué quedó pendiente. Sin esto, NO se dice "listo para prod".
 
 
 **JAMÁS dejar un archivo con errores (CRÍTICO).** Ningún archivo tocado puede quedar con errores, ni en `tsc` ni en el editor (VSCode). Un cambio no está terminado mientras haya un error en rojo:

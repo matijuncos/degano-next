@@ -19,23 +19,48 @@ const ev = (o: Record<string, any>) => ({ _id: o._id ?? Math.random().toString(3
 const events = [
   // Boda pasada, sábado 07/03/2026 (AR), con saldo pendiente
   ev({
-    _id: 'a', categoryId: 'boda', type: 'Boda', date: '2026-03-07T23:00:00.000Z', createdAt: '2026-01-06T12:00:00.000Z',
-    fullName: 'Ana Pérez', phoneNumber: '351 555-1234', lugar: 'Quinta X', guests: '200',
-    payment: { totalToPay: '1.000.000', upfrontAmount: '400.000' }, equipmentPrice: 900000,
-    equipment: [{ _id: 'e1' }, { _id: 'e2' }, { _id: 'borrado' }], staff: [{ employeeName: 'Juan Gómez' }],
+    _id: 'a',
+    categoryId: 'boda',
+    type: 'Boda',
+    date: '2026-03-07T23:00:00.000Z',
+    createdAt: '2026-01-06T12:00:00.000Z',
+    fullName: 'Ana Pérez',
+    phoneNumber: '351 555-1234',
+    lugar: 'Quinta X',
+    guests: '200',
+    payment: { totalToPay: '1.000.000', upfrontAmount: '400.000' },
+    equipmentPrice: 900000,
+    equipment: [{ _id: 'e1' }, { _id: 'e2' }, { _id: 'borrado' }],
+    staff: [{ employeeName: 'Juan Gómez' }],
     extraEquipment: [{ name: 'Humo', quantity: 2 }]
   }),
   // Otra boda pasada del mismo cliente (teléfono escrito distinto), pagada
   ev({
-    _id: 'b', categoryId: 'boda', type: 'Boda', date: new Date('2026-05-09T23:00:00.000Z'), createdAt: '2026-03-10T12:00:00.000Z',
-    fullName: 'Ana Perez', phoneNumber: '+54 9 351 5551234', lugar: 'quinta x ', guests: 100,
-    payment: { totalToPay: 500000, totalPayed: true }, equipment: [{ _id: 'e1' }, { _id: 'e4' }],
+    _id: 'b',
+    categoryId: 'boda',
+    type: 'Boda',
+    date: new Date('2026-05-09T23:00:00.000Z'),
+    createdAt: '2026-03-10T12:00:00.000Z',
+    fullName: 'Ana Perez',
+    phoneNumber: '+54 9 351 5551234',
+    lugar: 'quinta x ',
+    guests: 100,
+    payment: { totalToPay: 500000, totalPayed: true },
+    equipment: [{ _id: 'e1' }, { _id: 'e4' }],
     staff: [{ employeeName: 'Juan Gómez' }]
   }),
   // XV sin categoría elegida todavía (viejo) → "Sin categoría"
   ev({ _id: 'c', type: 'fiesa de xv', date: '2026-06-06T23:00:00.000Z', fullName: 'Beto', equipment: [] }),
   // Alquiler futuro
-  ev({ _id: 'd', categoryId: 'alq', eventKind: 'alquiler', type: 'Alquiler', date: '2027-01-10T15:00:00.000Z', fullName: 'Empresa SA', payment: { totalToPay: '300000' } }),
+  ev({
+    _id: 'd',
+    categoryId: 'alq',
+    eventKind: 'alquiler',
+    type: 'Alquiler',
+    date: '2027-01-10T15:00:00.000Z',
+    fullName: 'Empresa SA',
+    payment: { totalToPay: '300000' }
+  }),
   // Evento de prueba y sin fecha: no cuentan
   ev({ _id: 'e', type: 'PRUEBA subida', date: '2026-04-01T15:00:00.000Z' }),
   ev({ _id: 'f', categoryId: 'boda', type: 'Boda' })
@@ -67,7 +92,7 @@ describe('buildStats', () => {
     expect(all.cob).toBe(400000);
     expect(all.pend).toBe(600000);
     expect(all.pendN).toBe(1);
-    expect(all.pendList[0]).toMatchObject({ id: 'a', c: 'Ana Pérez', t: 'Boda', d: '2026-03-07', tot: 1000000, pag: 400000 });
+    expect(all.pendList[0]).toMatchObject({ id: 'a', c: 'Ana Pérez', t: 'Boda', d: '2026-03-07', tot: 1000000, pag: 400000, rev: 0 });
   });
 
   it('clientes: el mismo cliente con teléfono escrito distinto es uno', () => {
@@ -97,7 +122,7 @@ describe('buildStats', () => {
   });
 
   it('ticket por tipo (≥ 2 eventos con monto) con invitados', () => {
-    expect(all.ticket).toEqual([{ k: 'Boda', avg: 750000, inv: 150, n: 2 }]);
+    expect(all.ticket).toEqual([{ k: 'Boda', avg: 750000, inv: 150, pg: 5000, n: 2 }]);
   });
 
   it('período año actual y próximos; tipo alquileres', () => {
@@ -132,5 +157,48 @@ describe('colores de más de 6 tipos', () => {
     const out = buildStats({ now, events: evs, equipment: [], categories: many, bajas: [] });
     expect(out.catColors['Tipo 0']).toBe('var(--blue)');
     expect(out.catColors['Tipo 6']).toBe('#5c5f66');
+  });
+});
+
+describe('alineado con la ventana de detalle (revisión)', () => {
+  const base = { now, categories: cats, bajas: [] as { k: string; d: string }[] };
+  it('modelos agrupados sin espacios de más (igual que el detalle)', () => {
+    const equipment = [
+      { _id: 'u1', name: 'Parlante  X', rentalPrice: 100 },
+      { _id: 'u2', name: 'Parlante X', rentalPrice: 300 }
+    ];
+    const out = buildStats({
+      ...base,
+      equipment,
+      events: [ev({ _id: 'a', date: '2026-03-07T23:00:00.000Z', equipment: [{ _id: 'u1' }, { _id: 'u2' }] })]
+    });
+    expect(out.data['todo|todos'].mostUsed).toEqual([{ k: 'Parlante X', units: 2, u: 2, inc: 400, per: 200 }]);
+  });
+  it('clave de cliente sin el teléfono', () => {
+    const out = buildStats({
+      ...base,
+      equipment: [],
+      events: [ev({ _id: 'a', date: '2026-03-07T23:00:00.000Z', phoneNumber: '351 555-1234', fullName: 'Ana' })]
+    });
+    expect(out.data['todo|todos'].clients[0].ck).not.toMatch(/1234/);
+  });
+  it('por invitado: solo con los eventos que tienen invitados', () => {
+    const out = buildStats({
+      ...base,
+      equipment: [],
+      events: [
+        ev({ _id: 'a', categoryId: 'boda', date: '2026-03-07T23:00:00.000Z', guests: 100, payment: { totalToPay: 1000 } }),
+        ev({ _id: 'b', categoryId: 'boda', date: '2026-03-14T23:00:00.000Z', payment: { totalToPay: 3000 } })
+      ]
+    });
+    expect(out.data['todo|todos'].ticket[0]).toMatchObject({ k: 'Boda', avg: 2000, inv: 100, pg: 10 });
+  });
+  it('tercerizado con cantidad 0 no cuenta', () => {
+    const out = buildStats({
+      ...base,
+      equipment: [],
+      events: [ev({ _id: 'a', date: '2026-03-07T23:00:00.000Z', extraEquipment: [{ name: 'Humo', quantity: 0 }] })]
+    });
+    expect(out.data['todo|todos'].ter).toEqual([]);
   });
 });

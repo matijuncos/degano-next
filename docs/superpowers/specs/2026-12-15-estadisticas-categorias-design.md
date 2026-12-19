@@ -166,7 +166,7 @@ equipos, stock parado, insights. El endpoint solo junta datos y llama a estas fu
 
 ## Orden del deploy a prod (OBLIGATORIO)
 
-1. **Antes del deploy**: `npx tsx scripts/migrate-event-categories.ts --db=degano-app` (simulación), revisar, y `--apply`. Crea las 14 categorías (con su clave única) y asigna las de los eventos viejos. Sin esto, el manager no puede crear eventos (la lista estaría vacía).
+1. **Antes del deploy**: `npx tsx scripts/migrate-event-categories.ts --db=degano-app` (simulación), revisar, y `--apply`. Crea las 18 categorías (con su clave única; el 18/12 se sumaron Fiesta de Egresados, Colación, Evento Escolar y Bar / Bat Mitzvá) y asigna las de los eventos viejos. También crea el índice `stats_bajas` en `equipmentHistory` (bajas de Estadísticas; en QA pasó de recorrer todo el historial a 6 registros). Sin esto, el manager no puede crear eventos (la lista estaría vacía).
 2. Deploy.
 3. Admin: Administrar tipos de evento → "Sin categoría" para asignar lo que quedó (cuando Juan defina Egresados, escolares, etc.).
 4. Opcional: `scripts/fix-obfuscated-phones.ts --db=degano-app` (simulación → `--apply`) y `scripts/report-venues-without-record.ts --db=degano-app`.

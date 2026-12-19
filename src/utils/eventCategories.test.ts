@@ -46,6 +46,10 @@ describe('nombres de categoría', () => {
       'Cumpleaños de 70',
       'Cumpleaños de 80',
       'Cumpleaños de 90',
+      'Fiesta de Egresados',
+      'Colación',
+      'Evento Escolar',
+      'Bar / Bat Mitzvá',
       'Otros'
     ]);
   });
@@ -103,11 +107,32 @@ describe('categoryForOldType (migración)', () => {
     expect(categoryForOldType('fiesa de xv', undefined)).toBe('Fiesta de XV');
     expect(categoryForOldType('Cumpleaños de 1', undefined)).toBe('Otros');
     expect(categoryForOldType('Evento', 'alquiler')).toBeNull(); // descripción propia: a mano
-    expect(categoryForOldType('Bat Mitzva', 'evento')).toBeNull();
     expect(categoryForOldType('Evento corporativo', undefined)).toBe('Empresarial / Corporativo');
     expect(categoryForOldType('Fiesta de fin de año', undefined)).toBe('Fiesta de Fin de Año');
     expect(categoryForOldType('BODA ', undefined)).toBe('Boda');
     expect(categoryForOldType('Cumpleaños de 45', undefined)).toBeNull();
+  });
+});
+
+describe('tipos agregados (egresados, colación, escolares, Bar/Bat Mitzvá)', () => {
+  it('están en la lista inicial, con Otros al final', () => {
+    for (const n of ['Fiesta de Egresados', 'Colación', 'Evento Escolar', 'Bar / Bat Mitzvá']) expect(INITIAL_CATEGORIES).toContain(n);
+    expect(INITIAL_CATEGORIES[INITIAL_CATEGORIES.length - 1]).toBe('Otros');
+    expect(new Set(INITIAL_CATEGORIES.map(categoryKey)).size).toBe(INITIAL_CATEGORIES.length);
+  });
+  it('mapea los textos vistos en los eventos', () => {
+    expect(categoryForOldType('Fiesta de Egresados', 'evento')).toBe('Fiesta de Egresados');
+    expect(categoryForOldType('Colacion', undefined)).toBe('Colación');
+    expect(categoryForOldType('Bat Mitzva', 'evento')).toBe('Bar / Bat Mitzvá');
+    expect(categoryForOldType('bar mitzvah', undefined)).toBe('Bar / Bat Mitzvá');
+    for (const t of ['Evento Kinder', 'Evento Primario', 'inicio Ciclo Lectivo', 'Acto de Fin de Año', 'Fiesta del Maestro', 'Feria de Ciencias'])
+      expect(categoryForOldType(t, undefined)).toBe('Evento Escolar');
+    for (const t of ['Sunset Empresarial', 'Work Day', 'Working Day', 'Conferencia', 'Conferencia de Prensa', 'Asamblea', 'Aniversario Empresa', 'Mltiempresarial', 'Multiempresarial', 'Fiesta del Trabajador', 'Inauguracion'])
+      expect(categoryForOldType(t, undefined)).toBe('Empresarial / Corporativo');
+  });
+  it('lo ambiguo sigue quedando para asignar a mano', () => {
+    for (const t of ['Evento', 'Presentacion', 'Evento Recreativo', 'Bodas de Oro', 'Pre Boda', 'Sunset', 'Fiesta de La Primavera', 'Fiesta del Amigo', 'Remate'])
+      expect(categoryForOldType(t, undefined)).toBeNull();
   });
 });
 

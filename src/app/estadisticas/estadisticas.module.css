@@ -39,9 +39,11 @@
 .shell :global(.ins p){margin:0;color:var(--ink2);font-size:14px;text-wrap:pretty}
 .shell :global(.insh){grid-column:1/-1;margin:0 0 14px;font-family:var(--display);font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--blue)}
 @media (max-width:620px){.shell :global(.ins){border-left:0;padding:12px 0;border-top:1px solid var(--line)}.shell :global(.ins:nth-child(2)){border-top:0}}
-.shell :global(.cols){display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px}
+/* Paneles: se reparten el ancho según cuántos hay (2 → 50/50, 3 → 33 %); el "span" ocupa la fila entera */
+.shell :global(.cols){display:flex;flex-wrap:wrap;gap:20px;align-items:stretch}
+.shell :global(.cols > .panel){flex:1 1 320px}
 .shell :global(.panel){background:var(--paper);border-radius:16px;border:1px solid var(--line);padding:22px;display:flex;flex-direction:column;gap:14px;min-width:0}
-.shell :global(.panel.span){grid-column:1/-1}
+.shell :global(.cols > .panel.span){flex-basis:100%}
 .shell :global(.panel h2){margin:0;font-family:var(--display);font-size:18px;font-weight:700}
 .shell :global(.panel .d){margin:-8px 0 0;color:var(--muted);font-size:13px}
 .shell :global(.svgbox){overflow-x:auto}
@@ -66,9 +68,9 @@
 .shell :global(.rk .val){font-weight:600;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
 .shell :global(.rk .val small){display:block;font-weight:400;color:var(--muted);font-size:12px}
 .shell :global(.week){display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;text-align:center}
-.shell :global(.week div){display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12.5px;color:var(--ink2)}
-.shell :global(.week .dot){border-radius:50%;background:var(--blue);display:grid;place-items:center;color:var(--on-light);font-weight:700;font-size:12px}
-.shell :global(.week .dotbox){height:76px;display:grid;place-items:center}
+.shell :global(.week div){display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12.5px;color:var(--ink2);min-width:0}
+.shell :global(.week .dot){border-radius:50%;background:var(--blue);display:grid;place-items:center;color:var(--on-light);font-weight:700;font-size:12px;max-width:100%;aspect-ratio:1;height:auto}
+.shell :global(.week .dotbox){height:76px;width:100%;display:grid;grid-template-columns:minmax(0,1fr);place-items:center}
 .shell :global(.callout){display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;background:var(--orange-bg);border:1px solid var(--orange-line);border-radius:16px;padding:20px 22px}
 .shell :global(.callout .big){font-family:var(--display);font-size:32px;font-weight:800;color:var(--orange);font-variant-numeric:tabular-nums}
 .shell :global(.callout p){margin:2px 0 0;color:var(--ink2);font-size:13.5px;max-width:60ch}
@@ -91,3 +93,158 @@
 .shell :global(.x){border:1px solid var(--line);background:var(--soft);border-radius:10px;width:40px;height:40px;font-size:18px;cursor:pointer;color:var(--ink)}
 .shell :global(footer){font-size:12px;color:var(--muted)}
 @media (max-width:860px){.shell :global(aside.side){flex:1 1 100%;padding-block:16px;padding-right:max(16px,env(safe-area-inset-right,0px));gap:12px}.shell :global(.snav){flex-direction:row;overflow-x:auto}.shell :global(.snav a){flex:none}.shell :global(.snav a small),.shell :global(.side .back){display:none}}
+
+/* Carga: esqueleto con brillo que se mueve + indicador "Cargando…" (clases locales) */
+.sk{position:relative;overflow:hidden;border-radius:12px;background:var(--soft)}
+.sk::after{content:"";position:absolute;inset:0;transform:translateX(-100%);background:linear-gradient(90deg,transparent,rgba(255,255,255,.07),transparent);animation:skShimmer 1.4s ease-in-out infinite}
+.loading{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:13.5px}
+.spin{width:16px;height:16px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--blue);animation:skSpin .8s linear infinite;flex:none}
+@keyframes skShimmer{100%{transform:translateX(100%)}}
+@keyframes skSpin{100%{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.sk::after{animation:none}.spin{animation-duration:2.4s}}
+
+/* "Saldar total" en la ventana Falta cobrar (mismos colores del diseño B) */
+.act{border:1px solid var(--line);background:var(--soft);color:var(--ink);border-radius:8px;padding:6px 10px;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.act:hover{border-color:var(--blue)}
+.act:disabled{opacity:.5;cursor:default}
+.actMain{background:var(--blue);border-color:var(--blue);color:#fff}
+.paidRow > *{opacity:.45}
+.paidRow > td:last-child{opacity:1}
+.paidTag{display:inline-block;font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:99px;color:var(--green);border:1px solid var(--green);margin-right:6px}
+.rowErr{display:block;color:var(--orange);font-size:12px;margin-top:4px;white-space:normal;max-width:220px}
+.confirmBg{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:310;display:grid;place-items:center;padding:16px}
+.confirm{background:var(--paper);border:1px solid var(--line);border-radius:14px;width:min(400px,100%);padding:20px;display:flex;flex-direction:column;gap:12px}
+.confirm h4{margin:0;font-family:var(--display);font-size:17px}
+.confirm label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--muted)}
+.confirm input{background:var(--soft);border:1px solid var(--line);border-radius:8px;color:var(--ink);padding:8px 10px;font:inherit;color-scheme:dark}
+.confirmBtns{display:flex;justify-content:flex-end;gap:8px}
+.actCell{white-space:nowrap;cursor:default;min-width:176px}
+/* Celular: cada evento de "Falta cobrar" es una tarjeta (cliente y lo que falta arriba,
+   tipo y fecha abajo, botón a lo ancho): sin scroll horizontal ni columnas tapadas */
+@media (max-width:640px){
+  .shell .pendTable{min-width:0}
+  .shell .pendTable thead{display:none}
+  .shell .pendTable,.shell .pendTable tbody{display:block}
+  .shell .pendTable tr{display:grid;grid-template-columns:1fr auto;grid-template-areas:"cli falta" "tipo fecha" "act act";gap:6px 12px;padding:12px 0;border-bottom:1px solid var(--line)}
+  .shell .pendTable tbody tr:last-child{border-bottom:0}
+  .shell .pendTable th,.shell .pendTable td{padding:0;border:0}
+  .shell .pendTable .cCli{grid-area:cli;align-self:center}
+  .shell .pendTable .cFalta{grid-area:falta;align-self:center}
+  .shell .pendTable .cTipo{grid-area:tipo}
+  .shell .pendTable .cFecha{grid-area:fecha;text-align:right;color:var(--muted);font-size:12.5px;align-self:center}
+  .shell .pendTable .cTotal{display:none}
+  .shell .pendTable .actCell{grid-area:act;min-width:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .shell .pendTable .actCell .act{flex:1;padding:9px 10px}
+  .shell .pendTable .actCell .rowErr{flex-basis:100%;max-width:none}
+}
+
+/* Fila del evento que se está abriendo o que se abrió antes de volver atrás */
+.lastRow > *{background:rgba(77,171,247,.10)}
+/* Tipo en una sola línea (no se parte "Empresarial / Corporativo") */
+.shell .pendTable :global(.tag){white-space:nowrap}
+/* "Falta cobrar" tiene una columna más (acciones): un poco más ancha en escritorio */
+.shell .pendModal{width:min(880px,100%)}
+/* Tablas de los paneles: se compactan según el ancho de SU panel (no de la pantalla),
+   así entran enteras en celular y cuando el panel es angosto en escritorio */
+.shell :global(.panel .tbl){container-type:inline-size}
+@container (max-width:460px){
+  .shell :global(.panel table){min-width:0;font-size:12px}
+  .shell :global(.panel th),.shell :global(.panel td){padding:8px 4px}
+  .shell :global(.panel thead th){font-size:10.5px;letter-spacing:.02em}
+}
+
+/* Ventana de detalle (todo lo que se toca en Estadísticas): misma estética de B */
+.shell .detModal{width:min(1040px,100%);max-height:90vh}
+.shell .detModal header{align-items:flex-start}
+.detBack{background:none;border:0;padding:0 0 4px;font:inherit;font-size:12.5px;color:var(--blue);cursor:pointer;text-align:left}
+.detFilters{display:flex;flex-direction:column;gap:10px}
+.detRow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.detInput{background:var(--soft);border:1px solid var(--line);border-radius:10px;color:var(--ink);padding:8px 12px;font:inherit;font-size:13px;min-height:38px;color-scheme:dark;flex:1 1 160px;min-width:0;max-width:100%}
+input.detInput{flex:2 1 200px}
+.detCheck{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ink2);cursor:pointer;white-space:nowrap}
+.detEmpty{padding:24px 0;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.detSum{border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;background:var(--soft)}
+.detNums{display:flex;flex-wrap:wrap;gap:12px 28px}
+.detNums > div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.detNums small{font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.detNums > div > b{font-family:var(--display);font-size:24px;font-weight:800;color:var(--ink)}
+.detNums > div > span{font-size:12.5px;color:var(--muted)}
+.detWith{flex:1 1 300px}
+.detTrio{display:flex;flex-wrap:wrap;gap:4px 20px;font-size:13px;color:var(--ink2)}
+.detTrio b{font-family:var(--display);font-size:20px;font-weight:800;margin-left:4px}
+.detNotes{margin:0;padding-left:18px;font-size:12.5px;color:var(--ink2);display:flex;flex-direction:column;gap:2px}
+.detNotes:empty{display:none}
+.detCover{margin:0;font-size:12px;color:var(--muted);line-height:1.5}
+.detCover b{color:var(--ink2)}
+.detTwo{display:flex;flex-wrap:wrap;gap:20px}
+.detTwo > div{flex:1 1 320px;min-width:0}
+.detH{margin:0 0 6px;font-family:var(--display);font-size:15px}
+.shell .detTable{min-width:0;width:100%}
+.shell .detTable :global(.tag){white-space:nowrap}
+.detSort{background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer;text-transform:inherit;letter-spacing:inherit;white-space:nowrap}
+.detPart{color:var(--orange);font-size:11px}
+.detSub{display:block;font-size:11px;color:var(--muted);font-weight:400}
+.shell .detTable tbody tr[role="link"]:hover > *{background:rgba(77,171,247,.06)}
+/* La tabla se adapta al ancho de la VENTANA (no de la pantalla): más compacta
+   cuando se angosta y, si no entra, cada fila pasa a ser una tarjeta */
+.shell .detModal :global(.tbl){container-type:inline-size}
+@container (max-width:860px){
+  .shell .detTable{font-size:12.5px}
+  .shell .detTable th,.shell .detTable td{padding:8px 6px}
+  .shell .detTable thead th{font-size:10.5px;letter-spacing:.02em}
+}
+@container (max-width:720px){
+  .shell .detTable thead{display:none}
+  .shell .detTable,.shell .detTable tbody{display:block}
+  .shell .detTable tr{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:4px 12px;padding:12px 0;border-bottom:1px solid var(--line)}
+  .shell .detTable th,.shell .detTable td{padding:0;border:0;text-align:left;font-size:13px}
+  .shell .detTable tbody th{grid-column:1 / -1;font-size:14px}
+  .shell .detTable td::before{content:attr(data-label);display:block;font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}
+}
+/* Celular: la ventana ocupa toda la pantalla */
+@media (max-width:640px){
+  .shell .detModal{max-height:100dvh;height:100dvh;border-radius:0;padding:16px}
+  .detTrio b{font-size:17px}
+}
+@media (max-width:640px){.shell :global(.modal-bg):has(.detModal){padding:0}}
+/* Todo lo que abre un detalle: se nota al pasar el mouse y con el teclado */
+.shell :global(.phead){display:flex;justify-content:space-between;align-items:baseline;gap:12px;min-width:0}
+.shell :global(.vertodo){background:none;border:0;padding:4px 0;font:inherit;font-size:12.5px;font-weight:600;color:var(--blue);cursor:pointer;white-space:nowrap}
+.shell :global(.vertodo:hover){text-decoration:underline}
+.shell :global([data-pick]){cursor:pointer;border-radius:8px;transition:background .12s}
+.shell :global([data-pick]:hover){background:rgba(77,171,247,.07)}
+.shell :global([data-pick]:focus-visible){outline:2px solid var(--blue);outline-offset:2px}
+.shell :global(.vermas){display:block;font-size:12px;font-weight:600;color:var(--blue);margin-top:6px}
+.shell :global(.week [data-pick]){padding:4px 0}
+/* Explicación del detalle: se pliega para dar lugar a la lista */
+.detInfoBtn{margin-left:auto;align-self:flex-start;background:none;border:1px solid var(--line);border-radius:99px;padding:5px 12px;font:inherit;font-size:12px;font-weight:600;color:var(--blue);cursor:pointer;white-space:nowrap}
+.detInfoBtn:hover{border-color:var(--blue)}
+.detInfo{display:flex;flex-direction:column;gap:10px}
+/* Seleccionables: flecha propia con aire a la derecha */
+select.detInput{appearance:none;-webkit-appearance:none;padding-right:40px;cursor:pointer;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%239aa0a6' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 16px center;background-size:12px}
+.shell :global(.modal){overscroll-behavior:contain}
+/* La ventana scrollea entera (la tabla no se achica a una franja con su propio scroll) */
+.shell .detModal > *{flex-shrink:0}
+
+/* Personalizar qué gráficos ve cada pantalla (PanelGrid) */
+.sideTools{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.sideNote{font-size:11.5px;color:var(--muted);line-height:1.35}
+.customBtn{background:none;border:1px solid var(--line);border-radius:99px;padding:6px 14px;font:inherit;font-size:12.5px;font-weight:600;color:var(--blue);cursor:pointer;white-space:nowrap;min-height:32px}
+.customBtn:hover:not(:disabled){border-color:var(--blue)}
+.customBtn:disabled{color:var(--muted);cursor:not-allowed}
+.panelBody{display:contents}
+.editing{border-style:dashed !important;border-color:var(--blue) !important}
+.editDim{display:flex;flex-direction:column;gap:14px;opacity:.45;min-width:0}
+.editBar{display:flex;align-items:center;justify-content:flex-end;gap:6px;min-width:0;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.editSelect{background:var(--soft);border:1px solid var(--line);border-radius:8px;color:var(--ink);font:inherit;font-size:12.5px;min-height:36px;padding:6px 34px 6px 10px;color-scheme:dark;max-width:100%;min-width:0;appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23a6a7ab' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;cursor:pointer}
+.editBar .editSelect{flex:0 1 200px}
+.editIcon{border:1px solid var(--line);background:var(--soft);color:var(--ink);border-radius:8px;width:36px;height:36px;flex:0 0 36px;font:inherit;font-size:15px;cursor:pointer;display:grid;place-items:center}
+.editIcon:disabled,.editSelect:disabled{opacity:.4;cursor:not-allowed}
+.editTools{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:14px 16px;border:1px dashed var(--blue);border-radius:16px;background:var(--paper)}
+.editTools .editSelect{flex:0 1 240px}
+.editSpacer{flex:1 1 0}
+@media (max-width:560px){
+  .editTools .editSelect{flex:1 1 100%}
+  .editSpacer{display:none}
+  .editTools > :global(.btn),.editTools > .act{flex:1 1 auto}
+}

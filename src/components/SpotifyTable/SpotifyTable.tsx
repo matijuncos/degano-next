@@ -34,9 +34,10 @@ const SpotifyTable = () => {
         headers: {
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify(event)
+        // Solo _id + la playlist (regla 10): una copia del evento no pisa otros datos
+        body: JSON.stringify({ _id: event._id, playlist: event.playlist })
       });
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || 'Error al actualizar');
       const updatedEvent = data.event || event;
       notify();
